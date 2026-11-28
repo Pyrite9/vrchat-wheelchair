@@ -5,7 +5,8 @@
 //                                     골반·허벅지 반폭 → WC_Side_L/R(+바퀴·캐스터), 발바닥·뒤꿈치 → WC_Foot_L/R.
 //                                     AAO가 애니메이션 없는 조절 본을 WC_Root에 합치기 전에 옮겨야 그 위치가 메시에 구워진다.
 //   자세를 샘플한 뒤에는 아바타의 모든 트랜스폼을 저장해 둔 값으로 되돌린다.
-//   WheelchairRoot 마커가 있으면: autoFit 끄면 건너뜀, fitB 결과에 수동 보정(아바타 기준 m)을 더한다(D8).
+//   WheelchairRoot 마커가 있으면: autoFit 끄면 모델 크기·위치·좌석 폭·발판·자동 올림만 건너뜀(골반 추종·센서·높이 따라가기는 늘, 10-30 1-3),
+//   수동 보정(아바타 기준 m)은 autoFit과 상관없이 더한다(D8).
 #if UNITY_EDITOR
 using System.Collections.Generic;
 using System.Linq;
@@ -64,45 +65,18 @@ namespace Pyrite9.Wheelchair
         public static AnimationClip SitClip(Transform holder)
         {
             if (holder != null)
-                foreach (var mb in holder.GetComponentsInChildren<MonoBehaviour>(true))
+                foreach (var mb in holder.GetComponentsInChildren<nadena.dev.modular_avatar.core.ModularAvatarMergeAnimator>(true))
                 {
-                    if (mb == null || mb.GetType().Name != "ModularAvatarMergeAnimator") continue;
-                    var ac = new SerializedObject(mb).FindProperty("animator").objectReferenceValue as AnimatorController;
+                    var ac = mb.animator as AnimatorController;
                     var m = ac != null ? FindState(ac, "On VR")?.motion : null;
-                    var clip = FirstClip(m);
+                    var clip = WcPose.FirstClip(m);
                     if (clip != null) return clip;
                 }
             return null;
         }
 
-        // 🔴 fitB(MA 후)에선 MA가 Merge Animator를 이미 처리해 일습 안에서 클립을 못 찾는다 → fitA(MA 전)에서 찾은 걸 아바타별로 기억
-        static readonly Dictionary<int, AnimationClip> SitByAvatar = new Dictionary<int, AnimationClip>();
-        // fitB가 정한 몸 올림(루트 기준 m, 자동 + 수동) → seat 패스·height 패스가 쓴다
-        static readonly Dictionary<int, float> RaiseByAvatar = new Dictionary<int, float>();
-        // fitA가 정한 휠체어 배율 → 인스펙터 '마지막 빌드'(WcBuildRecord)
-        static readonly Dictionary<int, float> ScaleByAvatar = new Dictionary<int, float>();
-
-        public static bool TryGetScale(Transform root, out float s) => ScaleByAvatar.TryGetValue(root.GetInstanceID(), out s);
-        public static bool TryGetRaise(Transform root, out float r) => RaiseByAvatar.TryGetValue(root.GetInstanceID(), out r);
-        public static void ForgetBuild(Transform root) { ScaleByAvatar.Remove(root.GetInstanceID()); RaiseByAvatar.Remove(root.GetInstanceID()); }
-
-        static AnimationClip FirstClip(Motion m)
-        {
-            for (int depth = 0; depth < 8 && m != null; depth++)
-            {
-                if (m is AnimationClip c) return c;
-                m = m is BlendTree bt && bt.children.Length > 0 ? bt.children[0].motion : null;
-            }
-            return null;
-        }
-
-        // 상태 모션 안의 블렌드 트리 전부(중첩 포함)
-        static IEnumerable<BlendTree> Trees(Motion m)
-        {
-            if (!(m is BlendTree bt)) yield break;
-            yield return bt;
-            foreach (var ch in bt.children) foreach (var x in Trees(ch.motion)) yield return x;
-        }
+        // 🔴 fitB(MA 후)에선 MA가 Merge Animator를 이미 처리해 일습 안에서 클립을 못 찾는다 → fitA(MA 전)에서 찾은 걸 WcBuildState.SitClip에.
+        //   몸 올림(fitB → seat·height·hip)·배율(fitA → 마지막 빌드 기록)도 WcBuildState로 넘긴다(2026-11-28 — 전엔 아바타 루트 ID별 static 사전)
 
         static AnimatorState FindState(AnimatorController ac, string name) =>
             ac.layers.SelectMany(l => l.stateMachine.states).Select(s => s.state).FirstOrDefault(s => s.name == name);
@@ -129,24 +103,23 @@ namespace Pyrite9.Wheelchair
         }
 
         // ---------------------------------------------------------------- A
-        public static bool FitBase(Transform root, Transform holder, StringBuilder log)
+        public static bool FitBase(Transform root, Transform holder, WcBuildState state)
         {
+            var log = state.Log;
             var anim = root.GetComponent<Animator>();
             if (anim == null || !anim.isHuman) { log.AppendLine("fitA: WARN the avatar is not humanoid — automatic fitting skipped"); return false; }
+            // 🔴 autoFit 끔 = 휠체어 모델 크기·위치(fitA)와 좌석 폭·발판·자동 올림(fitB)만 프리팹 값 그대로. 앉은 클립·루트 직속 옮김·골반 추종(HipRef·Seat)·
+            //    센서는 늘 맞춘다 — 전엔 처음에 return해서 높이 따라가기·FBT 골반 따라가기·센서 맞춤까지 WARN 없이 같이 꺼졌다(10-30 검토 1-3, 2026-11-28 검수 3단계)
             var set = Settings(holder);
-            if (set != null && !set.autoFit) { log.AppendLine("fitA: autoFit 꺼짐 — 프리팹 값 그대로"); return false; }
+            bool auto = set == null || set.autoFit;
             var hips = anim.GetBoneTransform(HumanBodyBones.Hips);
             var sit = SitClip(holder);
-            if (sit != null) SitByAvatar[root.GetInstanceID()] = sit;
+            if (sit != null) state.SitClip = sit;
             if (sit == null) { log.AppendLine("fitA: WARN sitting animation not found in the prefab — automatic fitting skipped"); return false; }
             var restHipPos = hips.position; var restHipRot = hips.rotation;
             Vector3 hp = Vector3.zero; Quaternion refLocal = Quaternion.identity;
             WithSitPose(root, sit, () => { hp = root.InverseTransformPoint(hips.position); refLocal = Quaternion.Inverse(hips.rotation) * root.rotation; return 0; });
             if (!HasRig(holder)) { log.AppendLine("fitA: WARN wheelchair bone WC_Side_L not found — automatic fitting skipped"); return false; }
-            float s = hp.y / RefHipHeightV8;
-            if (Mathf.Abs(s - 1f) < 0.01f) s = 1f;
-            ScaleByAvatar[root.GetInstanceID()] = s;
-
             var model = holder.Find(WcConst.ModelName);
             if (model == null) { log.AppendLine("fitA: WARN wheelchair model object not found — automatic fitting skipped"); return false; }
             // 받는 쪽이 일습을 어느 오브젝트 밑에 어떤 위치로 두든, 아래 계산은 '아바타 루트 = 휠체어 루트' 기준.
@@ -158,9 +131,22 @@ namespace Pyrite9.Wheelchair
                 holder.SetParent(root, false);
                 holder.localPosition = Vector3.zero; holder.localRotation = Quaternion.identity; holder.localScale = Vector3.one;
             }
-            string before = $"pos {model.localPosition.ToString("F4")} scale {model.localScale.x:F4}";
-            model.localPosition = new Vector3(hp.x, 0, hp.z);
-            model.localScale = Vector3.one * s;
+            float s; string fitLine;
+            if (auto)
+            {
+                s = hp.y / RefHipHeightV8;
+                if (Mathf.Abs(s - 1f) < 0.01f) s = 1f;
+                string before = $"pos {model.localPosition.ToString("F4")} scale {model.localScale.x:F4}";
+                model.localPosition = new Vector3(hp.x, 0, hp.z);
+                model.localScale = Vector3.one * s;
+                fitLine = $"fitA: 골반 {hp.ToString("F4")} → 배율 {s:F4}, 모델 {before} → pos {model.localPosition.ToString("F4")} scale {s:F4}";
+                if (s < 0.75f || s > 1.35f) fitLine += System.Environment.NewLine + $"fitA: WARN chair scale {s:F2} is far from the reference — check the fit and use the offsets if needed";
+            }
+            else
+            {
+                s = model.localScale.x;
+                fitLine = $"fitA: autoFit 꺼짐 — 모델 크기·위치 프리팹 값 그대로(pos {model.localPosition.ToString("F4")} scale {s:F4}). 골반 {hp.ToString("F4")} 기준 골반 추종·센서는 맞춤";
+            }
 
             var hipRef = holder.Find(WcConst.HipRefName);
             var seat = hipRef != null ? hipRef.Find(WcConst.FollowName + "/" + WcConst.SeatName) : null;
@@ -171,9 +157,9 @@ namespace Pyrite9.Wheelchair
                 seat.localPosition = -hp; seat.localRotation = Quaternion.identity;
             }
             else log.AppendLine("fitA: WARN WC_HipRef/Seat not found — the chair may not follow the hips");
-            log.AppendLine($"fitA: 골반 {hp.ToString("F4")} → 배율 {s:F4}, 모델 {before} → pos {model.localPosition.ToString("F4")} scale {s:F4}");
-            if (s < 0.75f || s > 1.35f) log.AppendLine($"fitA: WARN chair scale {s:F2} is far from the reference — check the fit and use the offsets if needed");
+            log.AppendLine(fitLine);
             FitSensors(root, holder, anim, sit, hp, s, log);
+            if (auto) state.Scale = s;   // 자동 맞춤이 끝까지 간 때만 '맞춤 됨'(2026-11-28 A3 — 전엔 모델 확인 전에 기록해 중간에 멈춰도 맞춘 것으로 보였다)
             return true;
         }
 
@@ -234,16 +220,11 @@ namespace Pyrite9.Wheelchair
             float s = model.lossyScale.z / Mathf.Max(1e-6f, off.parent.lossyScale.z);
             if (Mathf.Abs(s - 1f) < 1e-4f) { log.AppendLine($"fbt: 배율 {s:F4} — 그대로"); return 0; }
             string path = AnimationUtility.CalculateTransformPath(off, root);
-            var done = new Dictionary<AnimationClip, AnimationClip>();
             int curves = 0;
-            Motion Fix(Motion m)
+            WcAnim.RewriteClips(fx, null, clip =>
             {
-                if (m is BlendTree bt) { var ch = bt.children; for (int i = 0; i < ch.Length; i++) ch[i].motion = Fix(ch[i].motion); bt.children = ch; return bt; }
-                var clip = m as AnimationClip;
-                if (clip == null) return m;
-                if (done.TryGetValue(clip, out var d)) return d;
                 var bs = AnimationUtility.GetCurveBindings(clip).Where(b => b.path == path && b.type == typeof(Transform) && b.propertyName.StartsWith("m_LocalPosition")).ToArray();
-                if (bs.Length == 0) { done[clip] = clip; return clip; }
+                if (bs.Length == 0) return null;
                 var c = ensureTemp(clip);
                 foreach (var b in bs)
                 {
@@ -252,9 +233,8 @@ namespace Pyrite9.Wheelchair
                     cv.keys = ks; AnimationUtility.SetEditorCurve(c, b, cv); curves++;
                 }
                 log.AppendLine($"fbt: '{clip.name}' {path} 로컬 z × {s:F4}(모델 {model.lossyScale.z:F4} ÷ Seat {off.parent.lossyScale.z:F4})");
-                done[clip] = c; return c;
-            }
-            foreach (var l in fx.layers) foreach (var st in AllStates(l.stateMachine)) st.motion = Fix(st.motion);
+                return c;
+            });
             if (curves == 0) log.AppendLine($"fbt: WARN no push-back curve found on '{path}' — check the FBT animator");
             return curves;
         }
@@ -262,18 +242,13 @@ namespace Pyrite9.Wheelchair
         // 오브젝트를 옮긴 뒤 애니메이션 경로 따라가기: from(또는 from/…)을 가리키는 커브를 to로 바꾼다. 원본 클립은 ensureTemp로 복제해서 고친다
         public static int RemapPaths(AnimatorController ac, string from, string to, System.Func<AnimationClip, AnimationClip> ensureTemp)
         {
-            var done = new Dictionary<AnimationClip, AnimationClip>();
             int curves = 0;
             bool Hit(string p) => p == from || p.StartsWith(from + "/");
-            Motion Fix(Motion m)
+            WcAnim.RewriteClips(ac, null, clip =>
             {
-                if (m is BlendTree bt) { var ch = bt.children; for (int i = 0; i < ch.Length; i++) ch[i].motion = Fix(ch[i].motion); bt.children = ch; return bt; }
-                var clip = m as AnimationClip;
-                if (clip == null) return m;
-                if (done.TryGetValue(clip, out var d)) return d;
                 var fb = AnimationUtility.GetCurveBindings(clip).Where(b => Hit(b.path)).ToArray();
                 var ob = AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => Hit(b.path)).ToArray();
-                if (fb.Length + ob.Length == 0) { done[clip] = clip; return clip; }
+                if (fb.Length + ob.Length == 0) return null;
                 var c = ensureTemp(clip);
                 foreach (var b in fb)
                 {
@@ -285,9 +260,8 @@ namespace Pyrite9.Wheelchair
                     var kf = AnimationUtility.GetObjectReferenceCurve(c, b); var nb = b; nb.path = to + b.path.Substring(from.Length);
                     AnimationUtility.SetObjectReferenceCurve(c, b, null); AnimationUtility.SetObjectReferenceCurve(c, nb, kf); curves++;
                 }
-                done[c] = c; done[clip] = c; return c;
-            }
-            foreach (var l in ac.layers) foreach (var st in AllStates(l.stateMachine)) st.motion = Fix(st.motion);
+                return c;
+            });
             return curves;
         }
 
@@ -300,7 +274,7 @@ namespace Pyrite9.Wheelchair
             string wheel = AnimationUtility.CalculateTransformPath(model, root) + "/" + ArmPath + "/WC_Wheel_L";
             int n = 0;
             foreach (var l in fx.layers)
-                foreach (var st in AllStates(l.stateMachine))
+                foreach (var st in WcAnim.AllStates(l.stateMachine))
                 {
                     var clip = st.motion as AnimationClip;
                     if (clip == null || !st.speedParameterActive || st.speedParameter != "VelocityZ") continue;
@@ -329,25 +303,27 @@ namespace Pyrite9.Wheelchair
         public const float ScaleTreeMax = 10f;                   // 0.1배까지 줄여도 정확(더 작으면 올림이 덜 됨 — 안전한 쪽)
         public const string ScaleLayer = "Wheelchair Height Scale";
 
-        public static int SetHeadHeight(AnimatorController action, Transform root, Transform holder, System.Func<AnimationClip, AnimationClip> newCopy, System.Action<Object> save, StringBuilder log) =>
-            SetBoneHeight(action, root, holder, newCopy, save, log, HumanBodyBones.Head, "Head", "height",
+        public static int SetHeadHeight(AnimatorController action, Transform root, Transform holder, System.Func<AnimationClip, AnimationClip> newCopy, System.Action<Object> save, WcBuildState state) =>
+            SetBoneHeight(action, root, holder, newCopy, save, state, HumanBodyBones.Head, "Head", "height",
                 WcConst.HeadHeightTag, WcConst.HeadHeightParam, WcConst.HeadHeightTree, WcConst.HeadDownParam, WcConst.HeadDownTree, true);
 
         // VRChat 풀 바디 트래킹 일반 모드(9-40·9-41): Action 트래커 상태의 앉기(발 위치는 루트 기준이라 자세째 올려야 골반 밑에 옴)를
         //   골반 높이만큼. 골반 뼈는 골반 트래커를 따르므로 재는 값이 올린 자세에 되먹지 않는다. seat 패스가 이 클립도 올리므로 몸 올림 반영
-        public static int SetHipHeight(AnimatorController action, Transform root, Transform holder, System.Func<AnimationClip, AnimationClip> newCopy, System.Action<Object> save, StringBuilder log) =>
-            SetBoneHeight(action, root, holder, newCopy, save, log, HumanBodyBones.Hips, "Hip", "hip",
+        public static int SetHipHeight(AnimatorController action, Transform root, Transform holder, System.Func<AnimationClip, AnimationClip> newCopy, System.Action<Object> save, WcBuildState state) =>
+            SetBoneHeight(action, root, holder, newCopy, save, state, HumanBodyBones.Hips, "Hip", "hip",
                 WcConst.HipHeightTag, WcConst.HipHeightParam, WcConst.HipHeightTree, WcConst.HipDownParam, WcConst.HipDownTree, true);
 
         //   트리 자식은 프리팹에선 전부 앉기 클립 하나(올림 0 — 패스가 안 돌면 안 움직임). 올린/내린 클립은 여기서 새 사본으로 만든다(newCopy = 항상 새 빌드 사본)
-        static int SetBoneHeight(AnimatorController ctrl, Transform root, Transform holder, System.Func<AnimationClip, AnimationClip> newCopy, System.Action<Object> save, StringBuilder log,
+        static int SetBoneHeight(AnimatorController ctrl, Transform root, Transform holder, System.Func<AnimationClip, AnimationClip> newCopy, System.Action<Object> save, WcBuildState state,
             HumanBodyBones boneId, string label, string tag, string contactTag, string upParam, string upTree, string downParam, string downTree, bool addSeatRaise)
         {
+            var log = state.Log;
             if (!HasRig(holder)) { log.AppendLine($"{tag}: 조절 본 없음 — 건너뜀"); return 0; }
             var anim = root.GetComponent<Animator>();
-            if (!SitByAvatar.TryGetValue(root.GetInstanceID(), out var sit) || sit == null || anim == null || !anim.isHuman) { log.AppendLine($"{tag}: 앉은 클립·휴머노이드 없음 — 건너뜀"); return 0; }
+            var sit = state.SitClip;
+            if (sit == null || anim == null || !anim.isHuman) { log.AppendLine($"{tag}: 앉은 클립·휴머노이드 없음 — 건너뜀"); return 0; }
             var bone = anim.GetBoneTransform(boneId);
-            var trees = ctrl.layers.SelectMany(l => AllStates(l.stateMachine)).SelectMany(st => Trees(st.motion))
+            var trees = ctrl.layers.SelectMany(l => WcAnim.AllStates(l.stateMachine)).SelectMany(st => WcAnim.Trees(st.motion))
                 .Where(b => b.name == upTree).Distinct().ToList();
             if (bone == null || trees.Count == 0) { log.AppendLine($"{tag}: WARN {boneId} bone or '{upTree}' blend tree not found — VR height follow skipped"); return 0; }
 
@@ -356,11 +332,34 @@ namespace Pyrite9.Wheelchair
             const float R = HeadRecvMaxR;             // 월드 m
             float rs = HeadSenderR;                   // 월드 m(기본 크기 — 키우면 Sender도 커지지만 0.005·배율이라 무시할 만함)
             var boneSit = WithSitPose(root, sit, () => root.InverseTransformPoint(bone.position));
-            if (addSeatRaise && RaiseByAvatar.TryGetValue(root.GetInstanceID(), out var raised)) boneSit.y += raised;   // seat 패스가 앉기 클립을 올렸다
+            if (addSeatRaise && state.Raise.HasValue) boneSit.y += state.Raise.Value;   // seat 패스가 앉기 클립을 올렸다
             float D = (HeadRestFrac - HeadTopFrac) * R;    // 최대 올림(월드 m, 크기 무관)
             float V(float d) => 1f - (d - rs) / R;
             float v0 = V(HeadRestFrac * R), v1 = V(HeadTopFrac * R);
 
+            // 올린 클립: ScaleFactorInverse = ScaleTreeMax 가지에 두므로 기본 올림(월드 D ÷ sr = 루트 기준)의 ScaleTreeMax배
+            //   앉은 자세 선택(9-74)부터 가지는 클립 또는 자세 트리(WcPose) — 트리면 잎 클립마다 RootT.y를 올린 새 사본 트리(WcPose.ShiftRootY)
+            Motion lowMotion = null;
+            var lowByTree = new Dictionary<BlendTree, Motion>();
+            var apply = new List<(BlendTree bt, ChildMotion[] ch)>();
+            foreach (var bt in trees)
+            {
+                var ch = bt.children;
+                if (ch.Length < 2 || ch[0].motion == null || ch[1].motion == null) { log.AppendLine($"{tag}: WARN unexpected '{upTree}' blend tree — VR height follow skipped for it"); continue; }
+                var low = ch[0].motion;
+                // 머리 높이(VR 3점)만: 머리가 기본보다 낮은 자세 잎을 그만큼 올린 바닥 가지 — 자세를 바꿔도 높이 따라가기 기준이 같게(9-82, WcPose.RestLift).
+                //   골반 높이(트래커)는 골반 트래커가 재는 값이라 자세와 무관 — 그대로
+                if (boneId == HumanBodyBones.Head) low = WcPose.RestLift(low, anim.humanScale, newCopy, save, state, tag);
+                float add = D / sr * ScaleTreeMax / anim.humanScale;
+                var up = WcPose.ShiftRootY(low, add, "_Up", newCopy, save, state.ShiftCache);
+                if (up == null) { log.AppendLine($"{tag}: WARN sitting animation has no RootT.y curve — VR height follow skipped"); return 0; }
+                lowMotion = low; lowByTree[bt] = low;
+                ch[0].motion = low; ch[0].threshold = v0; ch[1].threshold = v1; ch[1].motion = up;
+                apply.Add((bt, ch));   // 대입은 모든 트리를 검증한 뒤(2026-11-28 A9)
+                log.AppendLine($"{tag}: 앉은 {label} {boneSit.ToString("F3")}(루트 배율 {sr:F3}), Receiver 월드 반경 {R} · 중심 위 {HeadRestFrac * R:F2}m → v0 {v0:F4} · v1 {v1:F4}, 최대 올림 월드 {D:F3}m(크기 무관) — 트리 가지 RootT.y +{add:F4}(×{ScaleTreeMax}, humanScale {anim.humanScale:F3})");
+            }
+            if (lowMotion == null) return 0;
+            // 검증이 끝난 뒤에 만든다 — 전엔 Scaler·Contact를 먼저 만들어 트리 검증이 실패해도 안 쓰는 Contact 3개가 남았다(2026-11-28 A9)
             var scaler = new GameObject($"WC_{label}HeightScaler").transform;
             scaler.SetParent(root, false);
             scaler.localPosition = boneSit; scaler.localRotation = Quaternion.identity; scaler.localScale = Vector3.one / sr;   // FX가 없을 때 = 기본 크기(ScaleFactorInverse 1)
@@ -384,35 +383,20 @@ namespace Pyrite9.Wheelchair
             sd.shapeType = VRC.Dynamics.ContactBase.ShapeType.Sphere;
             sd.radius = HeadSenderR / Mathf.Max(1e-4f, bone.lossyScale.x);
             sd.collisionTags = new List<string> { contactTag };
+            foreach (var (abt, ach) in apply) { abt.useAutomaticThresholds = false; abt.children = ach; }
 
-            // 올린 클립: ScaleFactorInverse = ScaleTreeMax 가지에 두므로 기본 올림(월드 D ÷ sr = 루트 기준)의 ScaleTreeMax배
-            AnimationClip lowClip = null;
-            foreach (var bt in trees)
+            // 상태마다 자기 바닥 앉기(위 트리의 첫 가지)를 쓴다 — 자세 트리는 슬롯마다 따로라 상태끼리 섞지 않는다
+            Motion LowOf(BlendTree t)
             {
-                var ch = bt.children;
-                if (ch.Length < 2 || !(ch[0].motion is AnimationClip low) || !(ch[1].motion is AnimationClip)) { log.AppendLine($"{tag}: WARN unexpected '{upTree}' blend tree — VR height follow skipped for it"); continue; }
-                lowClip = low;
-                var up = newCopy(low); up.name = low.name + "_Up";
-                var b = EditorCurveBinding.FloatCurve("", typeof(Animator), "RootT.y");
-                var cv = AnimationUtility.GetEditorCurve(low, b);
-                if (cv == null) { log.AppendLine($"{tag}: WARN sitting animation has no RootT.y curve — VR height follow skipped"); return 0; }
-                var ks = cv.keys; float add = D / sr * ScaleTreeMax / anim.humanScale;
-                for (int k = 0; k < ks.Length; k++) ks[k].value += add;
-                cv.keys = ks;
-                AnimationUtility.SetEditorCurve(up, b, cv);
-                ch[0].threshold = v0; ch[1].threshold = v1; ch[1].motion = up;
-                bt.useAutomaticThresholds = false;
-                bt.children = ch;
-                log.AppendLine($"{tag}: 앉은 {label} {boneSit.ToString("F3")}(루트 배율 {sr:F3}), Receiver 월드 반경 {R} · 중심 위 {HeadRestFrac * R:F2}m → v0 {v0:F4} · v1 {v1:F4}, 최대 올림 월드 {D:F3}m(크기 무관) — 트리 가지 RootT.y +{add:F4}(×{ScaleTreeMax}, humanScale {anim.humanScale:F3})");
+                if (lowByTree.TryGetValue(t, out var m)) return m;
+                var c0 = t.children.Length > 0 ? t.children[0].motion as BlendTree : null;
+                return c0 != null && lowByTree.TryGetValue(c0, out m) ? m : lowMotion;
             }
-            if (lowClip == null) return 0;
 
             // 아래로 따라가기: 두 번째 Receiver 중심 = 앉은 높이 R 아래 → 앉은 높이 이상이면 범위 밖(0), 내려간 L만큼 값 ≈ L / R.
             //   바깥 트리 [위 트리 @vd0, 내린 앉기 @vd1(내림 Dd)]. 값이 0이면(측정 안 됨 포함) 위 트리 = 바닥 앉기라 안전
-            var downTrees = ctrl.layers.SelectMany(l => AllStates(l.stateMachine)).SelectMany(st => Trees(st.motion))
+            var downTrees = ctrl.layers.SelectMany(l => WcAnim.AllStates(l.stateMachine)).SelectMany(st => WcAnim.Trees(st.motion))
                 .Where(b => b.name == downTree).Distinct().ToList();
-            var bR = EditorCurveBinding.FloatCurve("", typeof(Animator), "RootT.y");
-            var lowCv = AnimationUtility.GetEditorCurve(lowClip, bR);
             if (downTrees.Count > 0)
             {
                 float Dd = Mathf.Min(HeadDownMax * sr, 0.9f * R);   // 월드 m(기본 크기에서 루트 기준 1m)
@@ -421,13 +405,9 @@ namespace Pyrite9.Wheelchair
                 foreach (var bt in downTrees)
                 {
                     var ch = bt.children;
-                    if (lowCv == null || ch.Length < 2 || !(ch[1].motion is AnimationClip)) { log.AppendLine($"{tag}: WARN unexpected '{downTree}' blend tree — VR follow-down skipped"); continue; }
-                    var dn = newCopy(lowClip); dn.name = lowClip.name + "_Down";
-                    var cv = new AnimationCurve(lowCv.keys);
-                    var ks = cv.keys; float sub = Dd / sr * ScaleTreeMax / anim.humanScale;
-                    for (int k = 0; k < ks.Length; k++) ks[k].value -= sub;
-                    cv.keys = ks;
-                    AnimationUtility.SetEditorCurve(dn, bR, cv);
+                    float sub = Dd / sr * ScaleTreeMax / anim.humanScale;
+                    var dn = ch.Length < 2 || ch[1].motion == null ? null : WcPose.ShiftRootY(LowOf(bt), -sub, "_Down", newCopy, save, state.ShiftCache);
+                    if (dn == null) { log.AppendLine($"{tag}: WARN unexpected '{downTree}' blend tree — VR follow-down skipped"); continue; }
                     ch[0].threshold = vd0; ch[1].threshold = vd1; ch[1].motion = dn;
                     bt.useAutomaticThresholds = false;
                     bt.children = ch;
@@ -440,7 +420,7 @@ namespace Pyrite9.Wheelchair
             var outer = downTrees.Count > 0 ? downTrees : trees;
             var wrapped = new Dictionary<BlendTree, BlendTree>();
             int states = 0;
-            foreach (var st in ctrl.layers.SelectMany(l => AllStates(l.stateMachine)))
+            foreach (var st in ctrl.layers.SelectMany(l => WcAnim.AllStates(l.stateMachine)))
             {
                 if (!(st.motion is BlendTree inner) || !outer.Contains(inner)) continue;
                 if (!wrapped.TryGetValue(inner, out var w))
@@ -448,7 +428,7 @@ namespace Pyrite9.Wheelchair
                     w = new BlendTree { name = inner.name + " (Scale)", blendType = BlendTreeType.Simple1D, blendParameter = ScaleParam, useAutomaticThresholds = false, hideFlags = HideFlags.HideInHierarchy };
                     w.children = new[]
                     {
-                        new ChildMotion { motion = lowClip, threshold = 0f, timeScale = 1f },
+                        new ChildMotion { motion = LowOf(inner), threshold = 0f, timeScale = 1f },
                         new ChildMotion { motion = inner, threshold = ScaleTreeMax, timeScale = 1f },
                     };
                     save(w);
@@ -515,31 +495,26 @@ namespace Pyrite9.Wheelchair
 
         // 몸 올림 적용(fitB 다음, height 전): 휠체어 레이어의 앉기 클립 RootT.y, 골반 추종 오프셋(Seat), 풀 트래킹 센서 상자.
         //   휠체어는 바닥에 그대로, 몸만 올라간다. 빌드 사본에만 쓴다
-        public static void ApplySeatRaise(AnimatorController action, Transform root, Transform holder, System.Func<AnimationClip, AnimationClip> ensureTemp, StringBuilder log)
+        public static void ApplySeatRaise(AnimatorController action, Transform root, Transform holder, System.Func<AnimationClip, AnimationClip> ensureTemp, WcBuildState state)
         {
-            if (!RaiseByAvatar.TryGetValue(root.GetInstanceID(), out var dh) || Mathf.Abs(dh) < 1e-4f) { log.AppendLine("seat: 몸 올림 없음"); return; }
+            var log = state.Log;
+            if (!state.Raise.HasValue || Mathf.Abs(state.Raise.Value) < 1e-4f) { log.AppendLine("seat: 몸 올림 없음"); return; }
+            float dh = state.Raise.Value;
             var anim = root.GetComponent<Animator>();
             float add = dh / Mathf.Max(1e-4f, anim.humanScale);
             var bRoot = EditorCurveBinding.FloatCurve("", typeof(Animator), "RootT.y");
-            var done = new Dictionary<AnimationClip, AnimationClip>();
             int raisedClips = 0;
-            Motion Fix(Motion mo)
+            // 같은 트리를 두 상태가 쓰면 두 번째 방문은 이미 올린 사본을 만난다 — 두 번 올리지 않게(RewriteClips가 사본도 기억)
+            WcAnim.RewriteClips(action, l => l.name.StartsWith("Wheelchair Sit") || l.name.StartsWith("Wheelchair Arms"), clip =>
             {
-                if (mo is BlendTree bt) { var ch = bt.children; for (int i = 0; i < ch.Length; i++) ch[i].motion = Fix(ch[i].motion); bt.children = ch; return bt; }
-                var clip = mo as AnimationClip;
-                if (clip == null) return mo;
-                if (done.TryGetValue(clip, out var dn)) return dn;
                 var cv = AnimationUtility.GetEditorCurve(clip, bRoot);
-                if (cv == null) { done[clip] = clip; return clip; }
+                if (cv == null) return null;
                 var c = ensureTemp(clip);
                 var ks = cv.keys; for (int k = 0; k < ks.Length; k++) ks[k].value += add;
                 cv.keys = ks; AnimationUtility.SetEditorCurve(c, bRoot, cv);
                 raisedClips++;
-                done[clip] = c; return c;
-            }
-            foreach (var l in action.layers)
-                if (l.name.StartsWith("Wheelchair Sit") || l.name.StartsWith("Wheelchair Arms"))
-                    foreach (var st in AllStates(l.stateMachine)) st.motion = Fix(st.motion);
+                return c;
+            });
             log.AppendLine($"seat: 앉기 클립 {raisedClips}개 RootT.y +{add:F4}(몸 +{dh:F4} m, humanScale {anim.humanScale:F3})");
 
             var follow = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == WcConst.FollowName);
@@ -554,12 +529,6 @@ namespace Pyrite9.Wheelchair
                     rc.position += new Vector3(0, -dh, 0);
                     log.AppendLine($"seat: 센서 {n} 중심 → {rc.position.ToString("F3")}");
                 }
-        }
-
-        static IEnumerable<AnimatorState> AllStates(AnimatorStateMachine sm)
-        {
-            foreach (var cs in sm.states) yield return cs.state;
-            foreach (var c in sm.stateMachines) foreach (var x in AllStates(c.stateMachine)) yield return x;
         }
 
         // ---------------------------------------------------------------- B
@@ -642,16 +611,19 @@ namespace Pyrite9.Wheelchair
             });
         }
 
-        public static void FitParts(Transform root, Transform holder, StringBuilder log)
+        public static void FitParts(Transform root, Transform holder, WcBuildState state)
         {
+            var log = state.Log;
             var set = Settings(holder);
-            if (set != null && !set.autoFit) { log.AppendLine("fitB: autoFit 꺼짐 — 건너뜀"); return; }
-            var sit = SitClip(holder) ?? (SitByAvatar.TryGetValue(root.GetInstanceID(), out var cached) ? cached : null);
+            bool auto = set == null || set.autoFit;
+            var sit = SitClip(holder) ?? state.SitClip;
             var model = holder.Find(WcConst.ModelName);
             var arm = model != null ? model.Find(ArmPath) : null;
-            if (sit == null || arm == null) { log.AppendLine("fitB: 앉은 클립 또는 " + ArmPath + " 없음 — 건너뜀"); return; }
+            if (arm == null || (auto && sit == null)) { log.AppendLine("fitB: 앉은 클립 또는 " + ArmPath + " 없음 — 건너뜀"); return; }
             Transform B(string n) => arm.Find(n);
             if (B("WC_Side_L") == null) { log.AppendLine("fitB: 조절 본 없음 — 건너뜀"); return; }
+            // autoFit 끔: 재는 건 건너뛰고 미세 조정(폭·앉은 높이·발판)만 프리팹 위치에 더한다(10-30 검토 1-3 — 전엔 미세 조정도 무시됐다)
+            if (!auto) { ManualOnly(set, model, B, state); return; }
 
             var m = MeasureBody(root, holder, sit, log);
             float s = model.localScale.x;
@@ -691,7 +663,7 @@ namespace Pyrite9.Wheelchair
             float autoRaise = pens.Count > 0 ? Mathf.Max(0f, depth + SeatClear) : 0f;
             if (autoRaise > SeatMaxRaise) { log.AppendLine($"fitB: WARN the hips go {depth:F3} m into the seat — raised only {SeatMaxRaise:F2} m; use Seat Height Offset if needed"); autoRaise = SeatMaxRaise; }
             float raise = autoRaise + (set != null ? set.seatHeightOffset : 0f);
-            RaiseByAvatar[root.GetInstanceID()] = raise;
+            state.Raise = raise;
             log.AppendLine($"fitB: 좌석 관통 — 좌석 위 정점 {inSeat}(깊어서 뺌 {tooDeep}), 깊이 {SeatPercentile:P1} 분위 {(pens.Count > 0 ? depth.ToString("F4") : "-")}, 최대 {(pens.Count > 0 ? maxPen.ToString("F4") : "-")}(모델 x {deepAt.x:F3} z {deepAt.y:F3}) → 자동 올림 {autoRaise:F4}" + (set != null && set.seatHeightOffset != 0f ? $" + 수동 {set.seatHeightOffset:F4}" : "") + $" = 몸 올림 {raise:F4} m");
             footAdd.y += raise / s;   // 발도 몸과 같이 올라간다
 
@@ -731,6 +703,26 @@ namespace Pyrite9.Wheelchair
                 log.AppendLine($"fitB: {footBones[k]} 발바닥 {m.soleMinY[k]:F4} 뒤꿈치 z {m.heelZ[k]:F4} → 이동 (0, {dy:F4}, {dz:F4}) (모델 단위){tipLog}");
             }
             log.AppendLine($"fitB: 측면 본 x L {B("WC_Side_L").localPosition.x:F4} R {B("WC_Side_R").localPosition.x:F4}, 바퀴 x L {B("WC_Wheel_L").localPosition.x:F4} R {B("WC_Wheel_R").localPosition.x:F4}");
+        }
+
+        // autoFit 끔일 때 fitB: 수동 보정(아바타 기준 m)만 — 좌석 폭(한쪽), 앉은 높이(몸 올림 → seat·height·hip 패스), 발판 높이·앞뒤(몸 올림만큼 발판도)
+        static void ManualOnly(WheelchairRoot set, Transform model, System.Func<string, Transform> B, WcBuildState state)
+        {
+            var log = state.Log;
+            float s = Mathf.Max(1e-4f, model.localScale.x);
+            float sideDelta = set.seatWidthOffset / s;
+            float raise = set.seatHeightOffset;
+            state.Raise = raise;
+            var footAdd = new Vector3(0, set.footHeightOffset + raise, set.footForwardOffset) / s;
+            void Move(string bone, Vector3 d) { var t = B(bone); if (t != null) t.localPosition += d; }
+            if (sideDelta != 0f)
+            {
+                foreach (var n in new[] { "WC_Side_L", "WC_Wheel_L", "WC_Caster_L" }) Move(n, new Vector3(-sideDelta, 0, 0));
+                foreach (var n in new[] { "WC_Side_R", "WC_Wheel_R", "WC_Caster_R" }) Move(n, new Vector3(sideDelta, 0, 0));
+            }
+            if (footAdd != Vector3.zero)
+                foreach (var n in new[] { "WC_Foot_L", "WC_Foot_R", "WC_FootTip_L", "WC_FootTip_R" }) Move(n, footAdd);
+            log.AppendLine($"fitB: autoFit 꺼짐 — 재기 건너뜀, 수동 보정만: 폭 {set.seatWidthOffset:F4} 앉은 높이 {set.seatHeightOffset:F4} 발판 높이 {set.footHeightOffset:F4} 앞뒤 {set.footForwardOffset:F4}(m, 모델 배율 {s:F4}) → 몸 올림 {raise:F4} m");
         }
     }
 }

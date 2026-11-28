@@ -10,6 +10,7 @@
 //     몸 배율 RH(서기 골반 / 0.824) · 팔 배율 RA(팔 길이 / 0.404) · 머리(머리 뼈 밑 정점) · HipComp(굽고 → 숨긴 사본에 입혀 재고 → 다시)
 //   🔴 업로드 빌드는 편집 모드라 빌드 아바타 Animator가 그 자리에서 안 묶인다 → 재생 확인은 숨긴 FBX 사본에 SampleAnimation
 //   결과 클립은 파일로 만들지 않고 save 콜백(빌드 임시 에셋)으로
+//   굽기 상태(아바타 치수·걸음·로그·save 콜백 등)는 Bake 한 번마다 만드는 인스턴스에 둔다 — 전엔 static이라 빌드가 끝나도 BuildContext를 붙잡았다(검수 2026-11-28 A7)
 #if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
@@ -25,48 +26,51 @@ using VRC.SDK3.Avatars.Components;
 
 namespace Pyrite9.Wheelchair
 {
-    public static class WcAfkMotion
+    public sealed class WcAfkMotion
     {
         const string StandClipPath = "Packages/com.vrchat.avatars/Samples/AV3 Demo Assets/Animation/ProxyAnim/proxy_idle.anim";
         const float Fps = 30f;
 
-        enum StretchMode { Arc, Clasp, OneArm }
-        static string ModelPath, FacePath;
-        static WcAfkFaceMap Faces;
-        static System.Action<UnityEngine.Object> Save;
-        static readonly Dictionary<string, AnimationClip> Out = new Dictionary<string, AnimationClip>();
-        static StretchMode Mode = StretchMode.OneArm;   // 이번 굽기의 기지개(인스펙터 'AFK ▸ 모션')
-        static float TopPhi = -6f;                     // Arc 다 올린 팔의 바깥 벌림(도)
+        // 굽기 한 번 = 인스턴스 하나(밖에서는 만들 수 없다 — static Bake만)
+        WcAfkMotion() { }
+
+        enum StretchMode { Arc, OneArm }   // 깍지(Clasp)는 대입하는 곳이 없어 지웠다(검수 2026-11-28 3절)
+        string ModelPath, FacePath;
+        WcAfkFaceMap Faces;
+        System.Action<UnityEngine.Object> Save;
+        readonly Dictionary<string, AnimationClip> Out = new Dictionary<string, AnimationClip>();
+        StretchMode Mode = StretchMode.OneArm;   // 이번 굽기의 기지개(인스펙터 'AFK ▸ 모션')
+        float TopPhi = -6f;                     // Arc 다 올린 팔의 바깥 벌림(도)
         public const float VTopPhi = 50f;              // V자 만세 — Kipfel에서 40°는 −0.8cm, 50°는 +1.9cm(9-52-2)
         public const float AutoMinGap = 0f;            // 자동: 한쪽 기지개 팔이 머리를 뚫으면(간격 < 0) V자 만세로 — Milfy는 +0.1cm로 닿을락말락이지만 인게임 정상(관리자 10-19)이라 여유를 두지 않는다
 
         // ---- 휠체어 치수(아바타 루트 기준, Play 빌드에서 잼) ----
-        static float PlateZ1;              // 발판 앞끝
-        static Vector3 PadL, PadR;         // 팔걸이 패드 위 손목 자리
+        float PlateZ1;              // 발판 앞끝
+        Vector3 PadL, PadR;         // 팔걸이 패드 위 손목 자리
 
         // ---- 몸(Play 빌드에서 잼 — 기본값은 Lapwing) ----
-        static float RH = 1, RA = 1, RHead = 1;   // 몸·팔·머리 배율
+        float RH = 1, RA = 1, RHead = 1;   // 몸·팔·머리 배율
         const float RefStandHip = 0.824f, RefArm = 0.404f, RefHeadR = 0.10f;
         static readonly Vector3 RefHeadFromShoulderL = new Vector3(0.10f, 0.175f, 0.005f);   // Lapwing 머리 가운데 − 왼 어깨(서기)
-        static Vector3 HeadFromShoulderL = RefHeadFromShoulderL;   // 이 아바타
-        static float HipComp = 0.018f;     // 리그 골반 높이 → 실제 재생 골반 차 보정(Pyrite 8-1절) — 재서 고친다
-        static float AnkleBehind = 0.11f;  // 서기 자세에서 발목이 골반보다 뒤
-        static float FootX = 0.075f;       // 발 간격(중심선에서)
-        static float BallLen = 0.10f;      // 발목 → 발볼(뒤꿈치 들 때 회전축)
+        Vector3 HeadFromShoulderL = RefHeadFromShoulderL;   // 이 아바타
+        float HipComp = 0.018f;     // 리그 골반 높이 → 실제 재생 골반 차 보정(Pyrite 8-1절) — 재서 고친다
+        float AnkleBehind = 0.11f;  // 서기 자세에서 발목이 골반보다 뒤
+        float FootX = 0.075f;       // 발 간격(중심선에서)
+        float BallLen = 0.10f;      // 발목 → 발볼(뒤꿈치 들 때 회전축)
 
         // ---- 걸음(유유히, 약 5초) — Lapwing 값을 배율로 ----
-        static int Steps = 8;
-        static float StepT = 0.6f;         // 발뒤꿈치 닿는 간격
-        static float SwingT = 0.46f;       // 한 발이 공중에 있는 시간 → 양발 지지 0.14초
-        static float StanceT => 2 * StepT - SwingT;
-        static float VMax = 0.55f;         // m/s → 걸음 0.33m
-        static float HeelRise = 0.26f, FlatT = 0.1f;
+        int Steps = 8;
+        float StepT = 0.6f;         // 발뒤꿈치 닿는 간격
+        float SwingT = 0.46f;       // 한 발이 공중에 있는 시간 → 양발 지지 0.14초
+        float StanceT => 2 * StepT - SwingT;
+        float VMax = 0.55f;         // m/s → 걸음 0.33m
+        float HeelRise = 0.26f, FlatT = 0.1f;
         const float ToeOff = 30f, HeelStrike = -14f, ToeOut = 7f;
-        static float Bob = 0.011f, Sway = 0.017f;
+        float Bob = 0.011f, Sway = 0.017f;
         const float PelvisYaw = 5f, PelvisRoll = 2.5f, PelvisTilt = 3f;
         const float ArmSwing = 0.3f, ArmLag = 0.08f;
 
-        static StringBuilder Log = new StringBuilder();
+        StringBuilder Log = new StringBuilder();
 
         public sealed class Result
         {
@@ -78,7 +82,7 @@ namespace Pyrite9.Wheelchair
             public List<string> BlinkKeys; public HashSet<string> EyeKeys;
         }
 
-        static void ScaleGait(float rh)
+        void ScaleGait(float rh)
         {
             float s = Mathf.Sqrt(rh);
             StepT = 0.6f * s; SwingT = 0.46f * s; VMax = 0.55f * s; HeelRise = 0.26f * s; FlatT = 0.1f * s;
@@ -87,13 +91,16 @@ namespace Pyrite9.Wheelchair
         }
 
         // 머리 둘레 경로: Lapwing 왼 어깨 기준 점 → 머리 가운데 기준으로 옮겨 머리 크기만큼 늘린 뒤 이 아바타 왼 어깨 기준으로
-        static Vector3 HeadRel(Vector3 lapOffL) => HeadFromShoulderL + (lapOffL - RefHeadFromShoulderL) * RHead;
-        static Vector3 V(float x, float y, float z) => new Vector3(x, y, z) * RH;   // 몸 배율
-        static Vector3 VA(float x, float y, float z) => new Vector3(x, y, z) * RA;  // 팔 배율
+        Vector3 HeadRel(Vector3 lapOffL) => HeadFromShoulderL + (lapOffL - RefHeadFromShoulderL) * RHead;
+        Vector3 V(float x, float y, float z) => new Vector3(x, y, z) * RH;   // 몸 배율
+        Vector3 VA(float x, float y, float z) => new Vector3(x, y, z) * RA;  // 팔 배율
 
         // 빌드 아바타에서 재고 굽는다. 굽고 → 숨긴 사본에 입혀 골반 높이 차를 재고 → 한 번 더(HipComp)
         //   setting: Auto(한쪽 기지개 → 팔이 머리를 뚫으면 V자 만세) · OneArm · BothArms. save = 새로 만든 클립을 빌드 임시 에셋으로
-        public static Result Bake(Transform built, AfkMotion setting, WcAfkFaceMap faces, System.Action<UnityEngine.Object> save, StringBuilder log)
+        public static Result Bake(Transform built, AfkMotion setting, WcAfkFaceMap faces, System.Action<UnityEngine.Object> save, StringBuilder log) =>
+            new WcAfkMotion().Run(built, setting, faces, save, log);
+
+        Result Run(Transform built, AfkMotion setting, WcAfkFaceMap faces, System.Action<UnityEngine.Object> save, StringBuilder log)
         {
             Log = log; Save = save; Faces = faces; Out.Clear();
             Log.AppendLine($"afkmotion: 굽기 — {built.name}");
@@ -139,7 +146,7 @@ namespace Pyrite9.Wheelchair
             foreach (var bnd in AnimationUtility.GetCurveBindings(sitClip))
             {
                 float v = AnimationUtility.GetEditorCurve(sitClip, bnd).Evaluate(0);
-                AnimationUtility.SetEditorCurve(sit, bnd, new AnimationCurve(new Keyframe(0, v), new Keyframe(1, v)));
+                AnimationUtility.SetEditorCurve(sit, bnd, new AnimationCurve(new Keyframe(0, v), new Keyframe(WcAfkTiming.BackFade, v)));
             }
             var ss = AnimationUtility.GetAnimationClipSettings(sit);
             ss.loopTime = false; ss.loopBlendOrientation = ss.keepOriginalOrientation = true; ss.loopBlendPositionY = ss.keepOriginalPositionY = true; ss.loopBlendPositionXZ = ss.keepOriginalPositionXZ = true;
@@ -153,10 +160,10 @@ namespace Pyrite9.Wheelchair
             return r;
         }
 
-        static Dictionary<string, float> LastFaceBase;
+        Dictionary<string, float> LastFaceBase;
 
         // 새 클립(같은 이름은 이번 굽기 안에서 바꿔 끼움 — 마지막 것만 save)
-        static AnimationClip NewClip(string name)
+        AnimationClip NewClip(string name)
         {
             var c = new AnimationClip { name = name };
             Out[name] = c;
@@ -169,17 +176,11 @@ namespace Pyrite9.Wheelchair
             var act = desc.baseAnimationLayers.FirstOrDefault(l => l.type == VRCAvatarDescriptor.AnimLayerType.Action).animatorController as AnimatorController;
             var layer = act?.layers.FirstOrDefault(l => l.name == "Wheelchair Sit");
             var st = layer?.stateMachine.states.Select(c => c.state).FirstOrDefault(s => s.name == "On VR");
-            Motion m = st?.motion;
-            for (int d = 0; d < 8 && m != null; d++)
-            {
-                if (m is AnimationClip c) return c;
-                m = m is BlendTree bt && bt.children.Length > 0 ? bt.children[0].motion : null;
-            }
-            return null;
+            return WcPose.FirstClip(st?.motion);
         }
 
         // 휠체어 본을 모델 설계 좌표로 읽고(배율 무관), 모델 local 변환으로 아바타 루트 기준 좌표로 — 휠체어가 Play 중 어디에 있든 같은 값
-        static void MeasureChair(Transform built)
+        void MeasureChair(Transform built)
         {
             var all = built.GetComponentsInChildren<Transform>(true);
             Transform B(string n) => all.First(t => t.name == n);
@@ -195,11 +196,11 @@ namespace Pyrite9.Wheelchair
         }
 
         // 굽은 클립을 숨긴 FBX 사본에 입혀(SampleAnimation — 편집 모드 업로드 빌드에서도 됨) 서 있는·걷는 구간 골반 높이를 계획과 비교 → 평균 차(+면 실제가 낮음)
-        static float VerifyHips(Result r)
+        float VerifyHips(Result r)
         {
             var clip = Out["AFK_Leave"];
             float sum = 0; int n = 0; var sb = new StringBuilder();
-            using (var rig = new Rig())
+            using (var rig = new Rig(ModelPath))
             {
                 var hips = rig["Hips"];
                 foreach (float t in new[] { r.WalkStart - 0.3f, r.WalkStart + 1.5f, r.WalkStart + 2.5f, r.WalkStart + 3.5f, r.WalkEnd + 0.4f })
@@ -216,7 +217,7 @@ namespace Pyrite9.Wheelchair
             return dy;
         }
 
-        static Plan LastPlan;
+        Plan LastPlan;
 
         // ================================================================ 리그
         sealed class Rig : IDisposable
@@ -228,11 +229,14 @@ namespace Pyrite9.Wheelchair
             public Vector3 ElbowAxisL, ElbowAxisR;   // 팔꿈치 경첩 축(위팔 지역) — 굽힌 자세에서 잰다
             public Quaternion HeadRot0; public Vector3 HeadCenter;   // 점검용(서기 자세 머리 방향, 머리 메시 가운데)
             public Quaternion ChestRot0;                             // 서기 자세 가슴 방향(한쪽 기지개 팔 목표 기준)
-            public Transform ChestTop => B.TryGetValue("UpperChest", out var uc) ? uc : B["Chest"];   // Lapwing은 UpperChest 뼈가 없다
+            // 가슴 꼭대기: UpperChest → Chest → Spine(Lapwing은 UpperChest가 없다. Chest도 없는 리그는 전엔 예외로 AFK 모션이 빠졌다 — 1-13)
+            public Transform ChestTop => B.TryGetValue("UpperChest", out var uc) ? uc : B.TryGetValue("Chest", out var c) ? c : B["Spine"];
+            // 목: 없는 리그(Neck은 선택 뼈)는 머리로
+            public Transform NeckOrHead => B.TryGetValue("Neck", out var n) ? n : B["Head"];
 
-            public Rig()
+            public Rig(string modelPath)
             {
-                var model = AssetDatabase.LoadAssetAtPath<GameObject>(ModelPath);
+                var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
                 Go = UnityEngine.Object.Instantiate(model);
                 Go.hideFlags = HideFlags.HideAndDontSave;
                 Go.transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
@@ -297,7 +301,6 @@ namespace Pyrite9.Wheelchair
         static float S(float x) { x = Mathf.Clamp01(x); return x * x * (3 - 2 * x); }                 // smoothstep
         static float Seg(float t, float a, float b) => S((t - a) / (b - a));                          // a→b 구간 0→1
         static float Win(float t, float a, float b, float rampIn, float rampOut) => Seg(t, a, a + rampIn) * (1 - Seg(t, b - rampOut, b));
-        static float EaseS(float x) { x = Mathf.Clamp01(x); return 0.5f - 0.5f * Mathf.Cos(Mathf.PI * x); }   // 사인 가감속
         // 어깨 기준 팔 방향: theta = 아래(0°)에서 앞으로 올려 위(180°)까지, phi = 바깥(+)/안(−) 벌림, s = −1 왼팔 / +1 오른팔
         static Vector3 ArmDir(float s, float thetaDeg, float phiDeg)
         {
@@ -360,6 +363,8 @@ namespace Pyrite9.Wheelchair
         // ================================================================ 발 시간표 — 디딘 자리 + 옮김(걸음이면 발 굴림)
         sealed class Foot
         {
+            readonly WcAfkMotion o;   // 굽기 인스턴스(HeelRise·FlatT·BallLen)
+            public Foot(WcAfkMotion o) { this.o = o; }
             public readonly List<(float t0, float t1, Vector3 to, float lift, bool walk)> Ev = new List<(float, float, Vector3, float, bool)>();
             public Vector3 Start;
             public Vector3 Last => Ev.Count > 0 ? Ev[Ev.Count - 1].to : Start;
@@ -375,8 +380,8 @@ namespace Pyrite9.Wheelchair
                     if (t < e.t0)
                     {
                         // 디딘 채: 다음이 걸음이면 떼기 전 뒤꿈치 듦, 직전이 걸음이면 착지 직후 발바닥 내림
-                        if (e.walk) pitch = Mathf.Max(pitch, ToeOff * S(1 - (e.t0 - t) / HeelRise));
-                        if (prevWalk && t - prevEnd < FlatT) pitch = Mathf.Min(pitch, HeelStrike * (1 - S((t - prevEnd) / FlatT)));
+                        if (e.walk) pitch = Mathf.Max(pitch, ToeOff * S(1 - (e.t0 - t) / o.HeelRise));
+                        if (prevWalk && t - prevEnd < o.FlatT) pitch = Mathf.Min(pitch, HeelStrike * (1 - S((t - prevEnd) / o.FlatT)));
                         return Lift(cur, pitch);
                     }
                     if (t <= e.t1)
@@ -393,38 +398,34 @@ namespace Pyrite9.Wheelchair
                     }
                     cur = e.to; prevEnd = e.t1; prevWalk = e.walk;
                 }
-                if (prevWalk && t - prevEnd < FlatT) pitch = HeelStrike * (1 - S((t - prevEnd) / FlatT));
+                if (prevWalk && t - prevEnd < o.FlatT) pitch = HeelStrike * (1 - S((t - prevEnd) / o.FlatT));
                 return Lift(cur, pitch);
             }
 
-            static Vector3 Lift(Vector3 p, float pitch) { if (pitch > 0) p.y += BallLen * Mathf.Sin(pitch * Mathf.Deg2Rad); return p; }
+            Vector3 Lift(Vector3 p, float pitch) { if (pitch > 0) p.y += o.BallLen * Mathf.Sin(pitch * Mathf.Deg2Rad); return p; }
         }
 
         // ================================================================ 시간표
         sealed class Plan
         {
-            public Foot FootL = new Foot(), FootR = new Foot();
+            public Plan(WcAfkMotion o) { FootL = new Foot(o); FootR = new Foot(o); }
+            public readonly Foot FootL, FootR;
             public Func<float, Vector3> HipsAt;
             public Func<float, Vector3> PelvisRot;              // (기울기 x, 회전 y, 옆 기울기 z) 도
             public Func<float, float> HandIk, HandHeadW;          // 팔 IK 무게, 손 목표를 머리 기준으로 붙이는 무게(지금은 0 — 어깨 기준으로 바꿈)
             public Func<float, float> ArmW, Palm;                 // 어깨 기준 팔 목표 무게, 손바닥 위로(손목 젖힘)
             public Func<float, Vector3> ArmOffL, ArmOffR;         // 어깨(UpperArm) → 손목 목표(기지개 올리기·유지·내리기)
-            public Func<float, Vector3> ClaspAt;                  // 깍지 점(두 어깨 가운데 기준)
-            public Func<float, float> ClaspW, ClaspHalfW, Interlace, PalmsUp;   // 깍지 목표 무게, 두 손목 반 간격, 손가락 깍지·손 방향 무게, 손바닥 바깥으로(앞 → 머리 위에선 하늘)
-            public Quaternion HandLocalL, HandLocalR;             // 손 본의 (손가락 방향, 엄지 쪽) 지역 틀(지금은 안 씀 — 9-10절)
-            public Func<float, float> FingerOpen;                 // 깍지 직전 손가락 펼쳐 벌리기(풀 때도)
-            public Func<float, int, float> FingerCurl;            // 손가락별 깍지 굽힘(0 검지 … 3 새끼, 4 엄지) — 차례로
             public Func<float, Vector3> HandLAt, HandRAt;         // 팔 IK 목표(손목, 월드)
             public Vector3 OverL, OverR;                          // 머리 기준 기지개 손 자리
             public Func<float, float> Stand, Lean, Arch, Reach, Side, Exhale, FootFlat, WalkW, Look;
             public Func<float, float> ArmSig;                     // 팔 흔들기 신호(+ = 오른다리가 앞)
             public Func<float, Dictionary<string, float>> Face;
             public float Length, WalkStart, WalkEnd, StretchStart;
-            // 한쪽 기지개(9-11절) — 없으면(null) 깍지 기지개 그대로
+            // 한쪽 기지개(9-11절) — 없으면(null) V자 만세 그대로
             public Func<float, float> Tip;                        // 까치발 무게(없으면 Arch)
             public float TipDeg = 14f, ReachKL = 0.35f, ReachKR = 0.35f;
             // Arch 때 등(Spine·Chest·UpperChest Front-Back)·고개(Neck·Head Nod) — Front-Back·Nod는 +가 젖힘·위(골반 고정 실측, 9-11절).
-            //   깍지 기지개의 음수 값은 실제로는 숙임이었다(몸 방향 보존으로 골반이 뒤로 기울어 가려져 있었음) — 그 모드는 그대로 둔다
+            //   아래 기본값(음수)은 깍지 기지개 시절 값 — V자 만세·한쪽 기지개는 MakePlan에서 덮어쓴다
             public Vector3 ArchTrunk = new Vector3(-0.28f, -0.25f, -0.2f);
             public Vector2 ArchNod = new Vector2(-0.25f, -0.35f);
             public Func<float, float> SideL;                      // 왼쪽(잡는 팔 쪽)으로 옆구리 늘리기
@@ -436,14 +437,14 @@ namespace Pyrite9.Wheelchair
             public bool RollArms;                                 // 어깨 기준 팔 목표를 가슴(UpperChest, 없으면 Chest) 회전만큼 같이 돌린다
         }
 
-        enum Stretch { Arc, Clasp, OneArm }
+        enum Stretch { Arc, OneArm }
 
         // 한쪽 기지개 치수 — 올린 오른팔 방향(θ 위 180°, 넘으면 뒤), 바깥 벌림
         const float OneTopTh = 194f, OneTopPh = 8f, SideSign = -1f;   // Left-Right muscle +는 몸 오른쪽(+x)으로 굽힘(실측) → 왼쪽은 −
 
-        static Plan MakePlan(Rig rig, Pose sit, Pose stand, Stretch mode)
+        Plan MakePlan(Rig rig, Pose sit, Pose stand, Stretch mode)
         {
-            bool interlace = mode == Stretch.Clasp, one = mode == Stretch.OneArm;
+            bool one = mode == Stretch.OneArm;
             Apply(rig, sit);
             var sitFootL = rig["LeftFoot"].position; var sitFootR = rig["RightFoot"].position;
             var sitHandL = rig["LeftHand"].position; var sitHandR = rig["RightHand"].position;
@@ -455,13 +456,9 @@ namespace Pyrite9.Wheelchair
             float armLen = (rig["LeftLowerArm"].position - rig["LeftUpperArm"].position).magnitude + (rig["LeftHand"].position - rig["LeftLowerArm"].position).magnitude;   // 어깨 → 손목(0.404)
             float ankleY = (rig["LeftFoot"].position.y + rig["RightFoot"].position.y) * 0.5f;
             float standHipY = stHips.y + HipComp - 0.004f * RH;
-            Quaternion LocalFrame(string sd)
-            {
-                var h = rig[sd + "Hand"]; var inv = Quaternion.Inverse(h.rotation);
-                return Quaternion.LookRotation(inv * (rig[sd + " Middle Proximal"].position - h.position), inv * (rig[sd + " Index Proximal"].position - rig[sd + " Little Proximal"].position));
-            }
-            var frameL = LocalFrame("Left"); var frameR = LocalFrame("Right");
-            var p = new Plan { HandLocalL = frameL, HandLocalR = frameR };
+            // 손 지역 틀(LocalFrame)은 결과를 안 썼는데 손가락 Proximal 뼈를 요구해, 손가락이 없는 리그는 여기서 예외로 AFK 모션이 통째로 빠졌다 → 지움
+            //   (10-30 검토 1-13·검수 A16, 2026-11-28 3단계). 손가락 있는 아바타는 결과 같음
+            var p = new Plan(this);
             p.FootL.Start = sitFootL; p.FootR.Start = sitFootR;
 
             // ---------------- ① 발 딛기 ② 숙이며 팔걸이 짚기 ③ 엉덩이 뜨기·발 위로 ④ 상체 펴며 서기 (sit-to-stand)
@@ -490,38 +487,13 @@ namespace Pyrite9.Wheelchair
             Func<float, Vector3> handAtL = tt => tt < 1.45f ? handL.At(tt) : offL.At(tt);
             Func<float, Vector3> handAtR = tt => tt < 1.5f ? handR.At(tt) : offR.At(tt);
 
-            // ---------------- 기지개 — 일어서며 두 손을 배 앞에 모아 깍지(2.55초) → 깍지 낀 채 두 어깨 가운데를 축으로 앞→위로(2.75~4.05초)
-            //   → 머리 위에서 손바닥을 하늘로 뒤집고 젖히며 까치발, 좌우 옆구리 → 깍지 풀고 옆으로 크게 내리며 "후—"(9-8절, 관리자 10-19)
-            //   깍지 점 반지름이 배 앞 0.36 → 머리 위 0.395로 고르게 커져 팔꿈치가 130° → 172°로 서서히 펴진다(마지막에 한꺼번에 펴지지 않게).
-            //   interlace = false면 9-7절의 어깨 중심 큰 원(팔 거의 편 채) — 지금은 굽지 않는다
+            // ---------------- 기지개 — V자 만세(9-7절 어깨 중심 큰 원, 팔 거의 편 채) 또는 아래 한쪽 기지개
+            //   옛 깍지 기지개(9-8~9-10절 — 배 앞 깍지 → 손바닥 하늘로)는 고르는 곳이 없어 지웠다(검수 2026-11-28 3절)
             float sA = settle;                     // 골반·숙임 경로 전환 시점(일어서기 끝)
             p.StretchStart = sA;
-            float c1 = 2.55f;                      // 깍지 완성
-            float r0 = interlace ? 2.85f : 2.05f, up1 = interlace ? 4.05f : one ? 3.85f : 3.45f, hold1 = up1 + (one ? 1.1f : 1.0f), down1 = hold1 + (one ? 1.35f : 1.25f), end = down1 + 0.25f;
+            float r0 = 2.05f, up1 = one ? 3.85f : 3.45f, hold1 = up1 + (one ? 1.1f : 1.0f), down1 = hold1 + (one ? 1.35f : 1.25f), end = down1 + 0.25f;
             Vector3 Top(float s) => ArmDir(s, 172f, TopPhi);
             Vector3 Low(float s) => ArmDir(s, 8f, 10f) * (0.99f * armLen);
-            var clBelly = VA(0, -0.30f, 0.20f);
-            float thB = Mathf.Atan2(clBelly.z, -clBelly.y) * Mathf.Rad2Deg, rB = clBelly.magnitude;
-            Vector3 Sag(float thDeg, float r) { float th = thDeg * Mathf.Deg2Rad; return new Vector3(0, -Mathf.Cos(th), Mathf.Sin(th)) * r; }
-            Vector3 ClaspAt(float tt)
-            {
-                if (tt < c1) return Vector3.Lerp(VA(0, -0.36f, 0.12f), clBelly, Seg(tt, 1.9f, c1));   // 허벅지 앞 → 배 앞
-                if (tt < r0) return clBelly;
-                if (tt <= up1) { float E = EaseS((tt - r0) / (up1 - r0)); return Sag(Mathf.Lerp(thB, 172f, E), Mathf.Lerp(rB, 0.970f * armLen, S(E / 0.45f)) + 0.005f * armLen * E); }   // 손바닥 뒤집으며 앞으로 밀 때 이미 팔을 폄
-                return Sag(172f, Mathf.Lerp(0.975f, 0.980f, Seg(tt, up1, up1 + 0.4f)) * armLen);   // 위로 더 뻗기 — 팔 최대 길이(0.399)에 붙이면 옆구리 때 팔꿈치가 폈다 굽혔다 출렁여 여유를 둠
-            }
-            p.ClaspAt = ClaspAt;
-            p.ClaspW = tt => interlace ? Seg(tt, 1.85f, 2.35f) * (1 - Seg(tt, hold1, hold1 + 0.45f)) : 0;
-            // 손바닥 바깥 깍지(관리자 10-19): 배 앞에서 깍지 낀 뒤 올리기 첫머리(2.6~3.1초)에 손바닥을 앞으로 뒤집고, 머리 위에선 하늘을 본다.
-            //   팔꿈치를 옆으로 벌리고 아래팔이 서로를 향하게 해 손목은 덜 꺾고 아래팔 비틀기로 손바닥을 돌린다(9-9절)
-            // 깍지 세부(9-10절): 2.0~2.45 손이 모이며 손바닥이 서로를 향함 → 2.05~2.6 손가락 펼쳐 벌림 → 2.4~2.76 검지부터 새끼까지 차례로 접어 깍지
-            //   → 2.6~2.9 살짝 꽉 쥠 → 2.75~3.35 아래팔을 비틀어 손바닥 바깥(사인 가감속). 손목은 muscle로 보간(월드 방향 Slerp는 비틀기 해가 엇갈려 튀었다)
-            Func<float, float> palmsOut = tt => interlace ? EaseS((tt - 2.75f) / 0.6f) * (1 - Seg(tt, hold1 - 0.1f, hold1 + 0.45f)) : 0;   // 풀 때도 천천히(0.4초는 457°/s)
-            p.ClaspHalfW = tt => RA * (Mathf.Lerp(Mathf.Lerp(0.13f, 0.028f, Seg(tt, 1.95f, c1)), 0.065f, palmsOut(tt)) - 0.004f * Win(tt, 2.6f, 2.9f, 0.1f, 0.15f));   // 손바닥 바깥이면 손가락이 사이에 끼어 손목이 벌어진다
-            p.Interlace = tt => interlace ? Seg(tt, 2.0f, 2.45f) * (1 - Seg(tt, hold1 - 0.05f, hold1 + 0.55f)) : 0;   // 손목 muscle 무게
-            p.FingerOpen = tt => interlace ? Win(tt, 2.05f, 2.6f, 0.3f, 0.15f) + Win(tt, hold1 - 0.1f, hold1 + 0.5f, 0.15f, 0.3f) : 0;
-            p.FingerCurl = (tt, i) => interlace ? Seg(tt, 2.4f + 0.035f * i, 2.62f + 0.035f * i) * (1 - Seg(tt, hold1 - 0.05f + 0.03f * i, hold1 + 0.2f + 0.03f * i)) : 0;
-            p.PalmsUp = palmsOut;
             Vector3 ArmOff(float s, float tt)
             {
                 float lag = s > 0 ? 0.05f : 0;      // 오른팔이 조금 늦게
@@ -529,12 +501,12 @@ namespace Pyrite9.Wheelchair
                 if (ts <= up1)
                 {
                     if (ts < r0) return Low(s);
-                    float E = EaseS((ts - r0) / (up1 - r0));
+                    float E = WcAnim.EaseS((ts - r0) / (up1 - r0));
                     float k = Mathf.Lerp(0.99f, 0.995f, E) - 0.045f * Mathf.Sin(Mathf.PI * E);   // 중간에만 살짝 굽힘
                     return ArmDir(s, Mathf.Lerp(8f, 172f, E), 10f + 4f * Mathf.Sin(Mathf.PI * E) + (TopPhi - 10f) * E * E) * (k * armLen);
                 }
                 if (ts <= hold1) return Top(s) * ((0.995f + 0.004f * Seg(ts, up1, up1 + 0.4f)) * armLen);
-                float v = (ts - hold1) / (down1 - hold1), Ev = EaseS(v);
+                float v = (ts - hold1) / (down1 - hold1), Ev = WcAnim.EaseS(v);
                 var top0 = Top(s); float psi0 = Mathf.Max(0f, Mathf.Atan2(s * top0.x, top0.y) * Mathf.Rad2Deg);   // 올린 팔의 정면 평면 각에서 시작(V자 만세가 머리 위로 모였다 내려가지 않게)
                 float psi = Mathf.Lerp(psi0, 172f, Ev) * Mathf.Deg2Rad;     // 옆으로 큰 원(정면 평면)
                 var side = new Vector3(s * Mathf.Sin(psi), Mathf.Cos(psi), 0.12f * Mathf.Sin(psi)).normalized;
@@ -545,7 +517,7 @@ namespace Pyrite9.Wheelchair
             p.ArmOffL = tt => ArmOff(-1, tt); p.ArmOffR = tt => ArmOff(1, tt);
             p.ArmW = tt => Seg(tt, 1.95f, 2.35f);
             p.HandHeadW = tt => 0;
-            p.Palm = tt => interlace || one ? 0 : Win(tt, up1 - 0.25f, hold1 + 0.05f, 0.35f, 0.3f);
+            p.Palm = tt => one ? 0 : Win(tt, up1 - 0.25f, hold1 + 0.05f, 0.35f, 0.3f);
             p.Reach = tt => Win(tt, r0 + 0.6f, hold1 + 0.2f, 0.6f, 0.4f);   // 어깨 으쓱은 팔이 어깨 높이를 넘을 때부터
             p.Arch = tt => Win(tt, up1 - 0.15f, hold1 + 0.25f, 0.45f, 0.45f);
             float sd0 = up1 + 0.2f, sd1 = hold1 - 0.1f;
@@ -569,12 +541,12 @@ namespace Pyrite9.Wheelchair
                     if (tt < r0R) return Low(1);
                     if (tt <= upR)
                     {
-                        float E = EaseS((tt - r0R) / (upR - r0R));
+                        float E = WcAnim.EaseS((tt - r0R) / (upR - r0R));
                         float k = Mathf.Lerp(0.99f, 0.995f, E) - 0.05f * Mathf.Sin(Mathf.PI * E);   // 올리는 중간에만 살짝 굽힘
                         return ArmDir(1, Mathf.Lerp(8f, OneTopTh, E), Mathf.Lerp(10f, OneTopPh, E) + 4f * Mathf.Sin(Mathf.PI * E)) * (k * armLen);
                     }
                     if (tt <= dR0) return TopR() * ((0.995f + 0.004f * Seg(tt, upR, upR + 0.5f)) * armLen);
-                    float v = (tt - dR0) / (down1 - dR0), Ev = EaseS(v);
+                    float v = (tt - dR0) / (down1 - dR0), Ev = WcAnim.EaseS(v);
                     float psi = Mathf.Lerp(0, 172f, Ev) * Mathf.Deg2Rad;     // 옆으로 큰 원(정면 평면)
                     var sideDir = new Vector3(Mathf.Sin(psi), Mathf.Cos(psi), 0.12f * Mathf.Sin(psi)).normalized;
                     var dir = Vector3.Slerp(TopR(), sideDir, Seg(v, 0f, 0.25f));
@@ -683,7 +655,7 @@ namespace Pyrite9.Wheelchair
             }
         }
 
-        static Gait BuildGait(Plan p, float tw, Vector3 hip0, float hipY)
+        Gait BuildGait(Plan p, float tw, Vector3 hip0, float hipY)
         {
             var g = new Gait { T0 = tw, Z0 = hip0.z, X0 = hip0.x, Y0 = hipY };
             float lead = 0.3f;                       // 첫 발 떼기 전 디딘 발로 무게 옮기기
@@ -691,7 +663,7 @@ namespace Pyrite9.Wheelchair
             var hs = new float[Steps];
             for (int k = 0; k < Steps; k++) hs[k] = lift0 + SwingT + k * StepT;
             g.TEnd = hs[Steps - 1] + 0.25f;
-            float vs = tw + lead * 0.5f, ta = 1.0f, td = 0.9f;
+            float vs = tw + lead * 0.5f, ta = 1.0f, td = WcAfkTiming.WalkDecel;
             int n = Mathf.CeilToInt((g.TEnd + 1f - tw) / Gait.Dt) + 2;
             g.Tab = new float[n];
             float z = hip0.z;
@@ -735,7 +707,7 @@ namespace Pyrite9.Wheelchair
         }
 
         // ================================================================ 얼굴
-        static Func<float, Dictionary<string, float>> MakeFace(float sA, float up1, float hold1, float down1, float end, float tw, float tEnd)
+        Func<float, Dictionary<string, float>> MakeFace(float sA, float up1, float hold1, float down1, float end, float tw, float tEnd)
         {
             // Lapwing ARKit 묶음 대신 Descriptor에서 찾은 묶음(WcAfkFaceMap) — 시간 창은 Lapwing 그대로
             Dictionary<string, float> G(string k) => Faces.Groups.TryGetValue(k, out var d) ? d : new Dictionary<string, float>();
@@ -775,7 +747,7 @@ namespace Pyrite9.Wheelchair
             rig.Hph.SetHumanPose(ref hp);
         }
 
-        static HumanPose Frame(Rig rig, Plan plan, Pose sit, Pose stand, Vector3 idleToeL, Vector3 idleToeR, float t, out Vector3 footL, out Vector3 footR)
+        HumanPose Frame(Rig rig, Plan plan, Pose sit, Pose stand, Vector3 idleToeL, Vector3 idleToeR, float t, out Vector3 footL, out Vector3 footR)
         {
             footL = plan.FootL.At(t, out float pitchL);
             footR = plan.FootR.At(t, out float pitchR);
@@ -822,30 +794,9 @@ namespace Pyrite9.Wheelchair
             Add(m, "Right Arm Down-Up", (0.05f + 0.07f * Mathf.Max(0, -armR / ArmSwing)) * ww); Add(m, "Left Arm Down-Up", (0.05f + 0.07f * Mathf.Max(0, -armL / ArmSwing)) * ww);   // 앞으로 갈 때 살짝 벌려 손이 배 앞으로 모이지 않게
             Add(m, "Right Forearm Stretch", (-0.1f - 0.25f * Mathf.Max(0, -armR / ArmSwing)) * ww);
             Add(m, "Left Forearm Stretch", (-0.1f - 0.25f * Mathf.Max(0, -armL / ArmSwing)) * ww);
-            float il = plan.Interlace(t);
-            float po = plan.PalmsUp(t);
-            float fo = plan.FingerOpen(t);
             string[] fingers = { "Index", "Middle", "Ring", "Little" };
             foreach (var sd in new[] { "Left", "Right" })
             {
-                for (int fi = 0; fi < 4; fi++)
-                {
-                    string fn = fingers[fi];
-                    if (fo > 0)   // 펼쳐 벌림 — 서로 사이로 들어갈 준비
-                    {
-                        SetM(m, $"{sd} {fn} 1 Stretched", 0.35f, fo); SetM(m, $"{sd} {fn} 2 Stretched", 0.3f, fo);
-                        SetM(m, $"{sd} {fn} 3 Stretched", 0.25f, fo); SetM(m, $"{sd} {fn} Spread", 0.9f, fo);
-                    }
-                    float fc = plan.FingerCurl(t, fi);
-                    if (fc > 0)   // 깍지: 손바닥 마주면 상대 손등을 감싸게, 바깥이면 덜 굽혀 사이에 낀 채
-                    {
-                        //   바깥 깍지도 단단히(−0.15/−0.35/−0.25는 뒤집는 중 손가락이 펴져 깍지가 풀린 듯 보였다)
-                        SetM(m, $"{sd} {fn} 1 Stretched", Mathf.Lerp(-0.35f, -0.4f, po), fc); SetM(m, $"{sd} {fn} 2 Stretched", Mathf.Lerp(-0.7f, -0.5f, po), fc);
-                        SetM(m, $"{sd} {fn} 3 Stretched", Mathf.Lerp(-0.6f, -0.4f, po), fc); SetM(m, $"{sd} {fn} Spread", Mathf.Lerp(0.5f, 0.6f, po), fc);
-                    }
-                }
-                float tc = plan.FingerCurl(t, 4);
-                if (tc > 0) { SetM(m, $"{sd} Thumb 1 Stretched", -0.2f, tc); SetM(m, $"{sd} Thumb 2 Stretched", -0.45f, tc); SetM(m, $"{sd} Thumb 3 Stretched", -0.35f, tc); }
                 // 한쪽 기지개: 오른손 주먹, 왼손은 펴서 다가가 오른 팔꿈치 밑을 감아쥔다
                 float fist = sd == "Right" && plan.Fist != null ? plan.Fist(t) : 0;
                 float gOpen = sd == "Left" && plan.GripOpen != null ? plan.GripOpen(t) : 0;
@@ -880,12 +831,6 @@ namespace Pyrite9.Wheelchair
                 {
                     SetM(m, $"{sd} Hand Down-Up", plan.GripWrist.x, gw0); SetM(m, $"{sd} Hand In-Out", plan.GripWrist.y, gw0);
                     SetM(m, $"{sd} Forearm Twist In-Out", plan.GripWrist.z, gw0);
-                }
-                if (il > 0)   // 손목: 손바닥 마주 → 바깥을 muscle로 보간. 한계(±1) 안쪽의 편한 값 — 끝 자세 실측(−1.07/1.05)은 손목이 끝까지 꺾여 보였다
-                {
-                    SetM(m, $"{sd} Forearm Twist In-Out", Mathf.Lerp(0.3f, -0.85f, po), il);
-                    SetM(m, $"{sd} Hand Down-Up", Mathf.Lerp(0.15f, 0.7f, po), il);
-                    SetM(m, $"{sd} Hand In-Out", Mathf.Lerp(0.45f, 0.3f, po), il);
                 }
             }
             Vector3 bodyT = Vector3.Lerp(sit.T, stand.T, st);
@@ -927,13 +872,6 @@ namespace Pyrite9.Wheelchair
                 hl = Vector3.Lerp(hl, rig["LeftUpperArm"].position + roll * plan.ArmOffL(t), aw);
                 hr = Vector3.Lerp(hr, rig["RightUpperArm"].position + roll * plan.ArmOffR(t), aw);
             }
-            float cw = plan.ClaspW(t);
-            Vector3 mid = (rig["LeftUpperArm"].position + rig["RightUpperArm"].position) * 0.5f;   // 두 어깨 가운데
-            if (cw > 0)
-            {
-                var c = mid + plan.ClaspAt(t); float hw2 = plan.ClaspHalfW(t);
-                hl = Vector3.Lerp(hl, c + new Vector3(-hw2, 0, 0), cw); hr = Vector3.Lerp(hr, c + new Vector3(hw2, 0, 0), cw);
-            }
             float hw = plan.HandHeadW(t);
             if (hw > 0)
             {
@@ -943,7 +881,6 @@ namespace Pyrite9.Wheelchair
             // 팔꿈치 방향: 팔걸이 짚기(뒤) → 기지개(바깥)를 1.5~2.6초에 걸쳐 서서히(한 프레임에 바꾸면 팔꿈치가 튄다 — 9-6절)
             //   기지개 쪽 기준은 바깥·뒤 — 바깥만 쓰면 팔을 옆으로 쭉 펴 내릴 때 팔 방향과 겹쳐 팔꿈치가 뒤집힌다(4.7초, 9-6절)
             var poleL = Vector3.Lerp(new Vector3(-0.6f, -0.3f, -1f), new Vector3(-0.7f, -0.25f, -0.7f), Seg(t, 1.5f, 2.6f));
-            poleL = Vector3.Lerp(poleL, new Vector3(-1f, -0.15f, 0.1f), plan.PalmsUp(t));   // 손바닥 바깥 깍지 = 팔꿈치 옆으로
             var poleR = new Vector3(-poleL.x, poleL.y, poleL.z);
             if (plan.PoleL != null) { poleL = roll * plan.PoleL(t); poleR = roll * plan.PoleR(t); }
             // 오른팔 먼저 — 한쪽 기지개에서 왼손은 오른 팔꿈치 밑(움직이는 팔 위의 점)을 잡는다
@@ -1041,16 +978,10 @@ namespace Pyrite9.Wheelchair
                 if (!ok) { keep.Add(k[b - 1]); a = b - 1; }
             }
             if (k.Length > 1) keep.Add(k[k.Length - 1]);
-            var r = new AnimationCurve(keep.Select(x => new Keyframe(x.time, x.value)).ToArray());
-            for (int i = 0; i < r.length; i++)
-            {
-                AnimationUtility.SetKeyLeftTangentMode(r, i, AnimationUtility.TangentMode.Linear);
-                AnimationUtility.SetKeyRightTangentMode(r, i, AnimationUtility.TangentMode.Linear);
-            }
-            return r;
+            return WcAnim.Linear(new AnimationCurve(keep.Select(x => new Keyframe(x.time, x.value)).ToArray()));
         }
 
-        static void BakeBody(Rig rig, Plan plan, Pose sit, Pose stand, Vector3 idleToeL, Vector3 idleToeR, string path)
+        void BakeBody(Rig rig, Plan plan, Pose sit, Pose stand, Vector3 idleToeL, Vector3 idleToeR, string path)
         {
             int n = Mathf.CeilToInt(plan.Length * Fps) + 1;
             MinHeadGap = 1;
@@ -1113,8 +1044,8 @@ namespace Pyrite9.Wheelchair
         }
 
         // 한쪽 기지개 점검 — 팔꿈치 각(180 = 쭉 폄), 왼 아래팔과 머리 사이(머리 중심 → 아래팔 선분 거리 − 머리 반지름 0.10), 잡는 손 오차, 발 오차
-        static float MinHeadGap = 1;
-        static void Diag(Rig rig, Plan plan, float t, Vector3 fl, Vector3 fr)
+        float MinHeadGap = 1;
+        void Diag(Rig rig, Plan plan, float t, Vector3 fl, Vector3 fr)
         {
             float Elbow(string sd) => Vector3.Angle(rig[sd + "UpperArm"].position - rig[sd + "LowerArm"].position, rig[sd + "Hand"].position - rig[sd + "LowerArm"].position);
             var head = rig["Head"];
@@ -1127,7 +1058,7 @@ namespace Pyrite9.Wheelchair
             var ru = rig["RightUpperArm"].position; var rl = rig["RightLowerArm"].position;
             float gripD = plan.GripW != null ? (b - Vector3.Lerp(ru, rl, plan.GripAlong)).magnitude : -1;
             float gapRL = Vector3.Distance(c, ClosestOnSeg(rl, rig["RightHand"].position, c)) - HeadR;
-            float lean = Vector3.SignedAngle(Vector3.up, Vector3.ProjectOnPlane(rig["Neck"].position - rig["Hips"].position, Vector3.forward), Vector3.forward);
+            float lean = Vector3.SignedAngle(Vector3.up, Vector3.ProjectOnPlane(rig.NeckOrHead.position - rig["Hips"].position, Vector3.forward), Vector3.forward);
             MinHeadGap = Mathf.Min(MinHeadGap, gap, gapU, gapR, gapRL);
             if (Mathf.Abs(t - 4.4f) < 0.01f)
                 Log.AppendLine($"afkmotion:   [4.40 뼈] 머리중심 {c:F3} 왼어깨 {rig["LeftUpperArm"].position:F3} 왼팔꿈치 {a:F3} 왼손목 {b:F3} 오른어깨 {ru:F3} 오른팔꿈치 {rl:F3} 오른손목 {rig["RightHand"].position:F3}");
@@ -1140,14 +1071,14 @@ namespace Pyrite9.Wheelchair
             return a + (b - a) * u;
         }
 
-        static Transform Built;   // 굽는 동안 빌드 아바타(얼굴 키·렌더러 목록)
+        Transform Built;   // 굽는 동안 빌드 아바타(얼굴 키·렌더러 목록)
 
-        static Result BakeOnce(AnimationClip sitClip, float comp)
+        Result BakeOnce(AnimationClip sitClip, float comp)
         {
             var sit = FromClip(sitClip);
             var stand = FromClip(AssetDatabase.LoadAssetAtPath<AnimationClip>(StandClipPath));
             stand.Q = Quaternion.identity;   // proxy_idle의 몸 방향은 정면으로
-            using (var rig = new Rig())
+            using (var rig = new Rig(ModelPath))
             {
                 Apply(rig, sit);
                 var chk = new HumanPose(); rig.Hph.GetHumanPose(ref chk);
@@ -1171,7 +1102,7 @@ namespace Pyrite9.Wheelchair
                 var idleToeR = rig.ToePos("Right") - rig["RightFoot"].position;
                 Log.AppendLine($"afkmotion: HipComp {HipComp:F4}");
 
-                var mode = Mode == StretchMode.Clasp ? Stretch.Clasp : Mode == StretchMode.Arc ? Stretch.Arc : Stretch.OneArm;
+                var mode = Mode == StretchMode.Arc ? Stretch.Arc : Stretch.OneArm;
                 var plan = MakePlan(rig, sit, stand, mode);
                 LastPlan = plan;
                 BakeBody(rig, plan, sit, stand, idleToeL, idleToeR, "AFK_Leave");
@@ -1208,10 +1139,10 @@ namespace Pyrite9.Wheelchair
             }
         }
 
-        static Vector3 HeadC; static float HeadR = RefHeadR;
+        Vector3 HeadC; float HeadR = RefHeadR;
 
         // 서기 자세 리그에서: 몸·팔 배율, 발 치수, 머리(머리 뼈와 그 아래 뼈가 주 가중치인 정점 — 빌드 아바타에서 켜진 렌더러만)
-        static void MeasureBody(Rig rig)
+        void MeasureBody(Rig rig)
         {
             var hips = rig["Hips"].position;
             float armLen = (rig["LeftLowerArm"].position - rig["LeftUpperArm"].position).magnitude + (rig["LeftHand"].position - rig["LeftLowerArm"].position).magnitude;

@@ -3,6 +3,7 @@
 //   웃음·눈물 = 얼굴 메시의 셰이프키 이름에서 흔한 것(にこり·笑い·なごみ·smile·joy / にやり·mouth_smile / 涙·tear)을 찾아서 — 없으면 그 묶음은 비움
 //   묶음(값 0~100, 기본값 위에 더함): effort "읏차" · yawnEyes · yawnMouth 하품 · tears 눈물 · puff "후—" · content 만족 · walk 걸을 때
 //   얼굴 메시 = 립싱크 메시(없으면 눈꺼풀 메시). 눈 감기 키가 다른 메시에 있으면 눈 감기는 뺀다(한 메시만 굽는다)
+//   넘어질 때·일어날 때 표정(9-104, WcFallFace)도 같은 얼굴 메시·눈 감기·립싱크 ih/oh/ou·웃는 눈/입을 쓴다(셰이프키 이름 목록과 같이 넘김)
 #if UNITY_EDITOR
 using System.Collections.Generic;
 using System.Linq;
@@ -21,6 +22,10 @@ namespace Pyrite9.Wheelchair
         public readonly HashSet<string> EyeKeys = new HashSet<string>();   // 감는 동안 줄일 다른 눈 키(웃는 눈)
         public readonly Dictionary<string, Dictionary<string, float>> Groups = new Dictionary<string, Dictionary<string, float>>();
         public List<string> Keys => Groups.Values.SelectMany(d => d.Keys).Concat(Blink).Distinct().ToList();
+        // 넘어질 때·일어날 때 표정(9-104, WcFallFace)이 같이 쓰는 것 — AFK 묶음(Groups·Keys)에는 안 들어간다
+        public SkinnedMeshRenderer Renderer;                      // 얼굴 메시(빌드 사본)
+        public readonly List<string> Names = new List<string>();  // 그 메시의 셰이프키 이름 전부
+        public string Ih, Oh, Ou, SmileEye, SmileMouth;           // 립싱크 ih·oh·ou(얼굴 = 립싱크 메시일 때만), 웃는 눈·입
 
         static readonly string[] SmileEyeNames = { "にこり", "笑い", "なごみ", "eye_nagomi", "eye_smile", "eyesmile", "smile_eye", "eye_joy", "eye_happy", "eye_laugh" };
         static readonly string[] SmileMouthNames = { "にやり", "にっこり", "mouth_smile", "mouth_joy", "mouth_happy", "mouthsmile", "smile_mouth", "∀" };
@@ -54,8 +59,8 @@ namespace Pyrite9.Wheelchair
             // Descriptor에 눈꺼풀 셰이프키가 없으면 흔한 이름으로(왼·오른 따로인 'blink_L' 같은 건 안 씀 — 양쪽 한 번에 감는 키만)
             // 입(립싱크 키: 0 sil … 10 aa, 11 E, 12 ih, 13 oh, 14 ou)
             string V(int i) => d.VisemeBlendShapes != null && d.VisemeBlendShapes.Length > i ? Has(d.VisemeBlendShapes[i]) : null;
-            string aa = V(10), oh = V(13), ou = V(14);
-            if (face != d.VisemeSkinnedMesh) aa = oh = ou = null;
+            string aa = V(10), ih = V(12), oh = V(13), ou = V(14);
+            if (face != d.VisemeSkinnedMesh) aa = ih = oh = ou = null;
             // 이름으로 찾기(대소문자 무시, 같은 이름 먼저 → 포함)
             string Find(string[] cands, params string[] avoid)
             {
@@ -81,6 +86,8 @@ namespace Pyrite9.Wheelchair
                     if (tear.Contains(a)) { var other = tear.Replace(a, c); if (names.Contains(other)) { tear2 = other; break; } }
             }
             if (smileEye != null) map.EyeKeys.Add(smileEye);
+            map.Renderer = face; map.Names.AddRange(names);
+            map.Ih = ih; map.Oh = oh; map.Ou = ou; map.SmileEye = smileEye; map.SmileMouth = smileMouth;
 
             Dictionary<string, float> G(params (string k, float v)[] kv)
             {

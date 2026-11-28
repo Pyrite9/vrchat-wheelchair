@@ -2,7 +2,8 @@
     "name": "Pyrite9.Wheelchair.Runtime",
     "rootNamespace": "",
     "references": [
-        "VRC.SDKBase"
+        "VRC.SDKBase",
+        "VRC.SDK3A"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

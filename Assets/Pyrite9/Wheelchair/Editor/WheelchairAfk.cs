@@ -28,27 +28,12 @@ namespace Pyrite9.Wheelchair
         public const string InstantParam = "WheelchairAFK/Instant";   // AFK 모션 모듈(배포판 밖)의 사라지기 분기(디졸브/즉시) — 동기화 안 함, 기본값만
         public const float ReturnDelay = 2.3f;   // 풀린 뒤 'On <모드>' 재진입까지 — AFK 모션 레이어의 복귀(풀린 뒤 2.03초) 직후(Pyrite Play 시뮬레이션 10-19)
 
-        static AnimatorCondition Cond(AnimatorControllerParameter p, bool on)
-        {
-            if (p.type == AnimatorControllerParameterType.Bool)
-                return new AnimatorCondition { parameter = p.name, mode = on ? AnimatorConditionMode.If : AnimatorConditionMode.IfNot };
-            return new AnimatorCondition { parameter = p.name, mode = on ? AnimatorConditionMode.Greater : AnimatorConditionMode.Less, threshold = 0.5f };
-        }
-
-        static AnimatorControllerParameter Param(AnimatorController ac, string name, AnimatorControllerParameterType addAs)
-        {
-            var p = ac.parameters.FirstOrDefault(x => x.name == name);
-            if (p != null) return p;
-            ac.AddParameter(name, addAs);
-            return ac.parameters.First(x => x.name == name);
-        }
-
         public static void PauseHoldLoop(AnimatorController action, System.Func<Object, bool> writable, StringBuilder log)
         {
             var layer = action.layers.FirstOrDefault(l => l.name == SitLayer);
             if (layer == null) { log.AppendLine($"afk: '{SitLayer}' 레이어 없음 — 건너뜀"); return; }
-            var p = Param(action, AfkParam, AnimatorControllerParameterType.Bool);
-            var afkOn = Cond(p, true); var afkOff = Cond(p, false);
+            var p = WcAnim.Param(action, AfkParam, AnimatorControllerParameterType.Bool);
+            var afkOn = WcAnim.Cond(p, true); var afkOff = WcAnim.Cond(p, false);
             var sm = layer.stateMachine;
             var states = sm.states.Select(c => c.state).ToList();
             int modes = 0;
@@ -58,7 +43,9 @@ namespace Pyrite9.Wheelchair
                 if (states.Any(s => s.name == "AFK Wait " + mode)) { log.AppendLine($"afk: 'AFK Wait {mode}' 이미 있음 — 건너뜀"); continue; }
                 if (!writable(holdA)) { log.AppendLine($"afk: '{holdA.name}'이 빌드 사본이 아님 — 원본 보호를 위해 건너뜀"); continue; }
                 var pos = sm.states.First(c => c.state == holdA).position;
-                var offTransitions = holdA.transitions.Where(x => !x.hasExitTime && x.destinationState != null).ToList();
+                // 자세 바뀜 전이(Hold → On, 9-74)는 빼고 — AFK 중 자세를 바꾸면 트리가 바로 그 자세가 되고, Pose Space 다시 잡기는 AFK Return → On이 한다
+                var offTransitions = holdA.transitions.Where(x => !x.hasExitTime && x.destinationState != null
+                    && !x.conditions.Any(c => c.parameter == WcPose.ChangedParam)).ToList();
                 AnimatorState Clone(string name, Vector3 at)
                 {
                     var s = sm.AddState(name, at);
@@ -74,7 +61,8 @@ namespace Pyrite9.Wheelchair
                 var ret = Clone("AFK Return " + mode, pos + new Vector3(0, 180, 0));
                 var on = states.FirstOrDefault(s => s.name == "On " + mode);
                 var back = wait.AddTransition(ret); back.hasExitTime = false; back.duration = 0; back.conditions = new[] { afkOff };
-                float clipLen = holdA.motion is AnimationClip hc && hc.length > 0.001f ? hc.length : 0.04f;
+                var hc = WcPose.FirstClip(holdA.motion);   // 9-74부터 Hold 모션은 자세 트리일 수 있다 — 잎 클립 길이(전부 같다)
+                float clipLen = hc != null && hc.length > 0.001f ? hc.length : 0.04f;
                 var toOn = ret.AddTransition(on ?? holdA); toOn.hasExitTime = true; toOn.exitTime = ReturnDelay / clipLen; toOn.duration = 0; toOn.conditions = new AnimatorCondition[0];
                 var reAfk = ret.AddTransition(wait); reAfk.hasExitTime = false; reAfk.duration = 0; reAfk.conditions = new[] { afkOn };
                 ret.transitions = new[] { reAfk }.Concat(ret.transitions.Where(x => x != reAfk)).ToArray();
@@ -141,8 +129,8 @@ namespace Pyrite9.Wheelchair
                     if (!t.conditions.Any(c => c.parameter == AfkParam && (c.mode == AnimatorConditionMode.If || c.mode == AnimatorConditionMode.Greater && c.threshold < 1f || c.mode == AnimatorConditionMode.Equals && c.threshold >= 1f))) continue;
                     if (t.conditions.Any(c => c.parameter == OnParam)) continue;
                     if (!writable(t)) { skipped++; continue; }
-                    if (wp == null) wp = Param(ac, OnParam, AnimatorControllerParameterType.Float);
-                    t.conditions = t.conditions.Concat(new[] { Cond(wp, false) }).ToArray();
+                    if (wp == null) wp = WcAnim.Param(ac, OnParam, AnimatorControllerParameterType.Float);
+                    t.conditions = t.conditions.Concat(new[] { WcAnim.Cond(wp, false) }).ToArray();
                     EditorUtility.SetDirty(t); n++;
                 }
                 if (n > before) layers.Add($"{layer.name} {n - before}");

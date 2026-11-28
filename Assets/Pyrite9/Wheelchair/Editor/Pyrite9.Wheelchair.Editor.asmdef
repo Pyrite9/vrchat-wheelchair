@@ -5,6 +5,7 @@
         "Pyrite9.Wheelchair.Runtime",
         "nadena.dev.ndmf",
         "nadena.dev.ndmf.runtime",
+        "nadena.dev.modular-avatar.core",
         "VRC.SDKBase",
         "VRC.SDK3A",
         "VRC.SDKBase.Editor",
@@ -18,7 +19,27 @@
     "overrideReferences": false,
     "precompiledReferences": [],
     "autoReferenced": true,
-    "defineConstraints": [],
-    "versionDefines": [],
+    "defineConstraints": [
+        "PYRITE9_WC_NDMF",
+        "PYRITE9_WC_MA",
+        "PYRITE9_WC_SDK"
+    ],
+    "versionDefines": [
+        {
+            "name": "nadena.dev.ndmf",
+            "expression": "1.7.0",
+            "define": "PYRITE9_WC_NDMF"
+        },
+        {
+            "name": "nadena.dev.modular-avatar",
+            "expression": "1.0.0",
+            "define": "PYRITE9_WC_MA"
+        },
+        {
+            "name": "com.vrchat.avatars",
+            "expression": "3.10.4",
+            "define": "PYRITE9_WC_SDK"
+        }
+    ],
     "noEngineReferences": false
 }
