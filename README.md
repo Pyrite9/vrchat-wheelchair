@@ -29,7 +29,7 @@
 
 ## What's new in 1.2.1 / 1.2.1 の変更 / 1.2.1 변경
 
-- **メニューの設置場所 / Menu install place / 메뉴 설치 위치** — Submenu Source: Menu Asset の MA Menu Item を選ぶとそのメニューに入ります · EditorOnly の下の項目は候補外 · 選んだ項目が消えたら最後のビルドに警告 · インストール先の欄を 1 行に / An MA Menu Item with Submenu Source: Menu Asset now gets the wheelchair menu · items under EditorOnly are not offered · a pick that is gone shows a warning in Last build · Install to is one row / Submenu Source: Menu Asset인 MA Menu Item을 고르면 그 메뉴에 넣음 · EditorOnly 밑 항목은 후보에서 뺌 · 고른 항목이 없어지면 마지막 빌드에 경고 · 설치 위치 칸 한 줄
+- **メニューの設置場所 / Menu install place / 메뉴 설치 위치** — 「インストール先」のメニューアセット欄と MA Menu Item 欄を 1 つに（選んだほうを表示） · MA Menu Item（Submenu Source: Menu Asset）を選ぶと、そのメニューに入ります · EditorOnly の下の項目は候補外・選んだ項目がなくなったらインスペクターと「最後のビルド」に警告 / Install to: the menu asset and MA Menu Item fields are now one (shows whichever you picked) · An MA Menu Item with Submenu Source: Menu Asset now gets the menu · Items under EditorOnly are not offered; a pick that is gone warns in the inspector and Last build / ‘설치 위치’의 메뉴 에셋 칸과 MA Menu Item 칸을 하나로(고른 쪽을 보여 줌) · Submenu Source가 Menu Asset인 MA Menu Item을 고르면 그 메뉴에 들어갑니다 · EditorOnly 밑 항목은 후보에서 뺌 · 고른 항목이 없어지면 인스펙터와 ‘마지막 빌드’에 경고
 - **必要なもの / Requirements / 필요한 것** — VRChat SDK 3.10.5・Modular Avatar 1.17.1・NDMF 1.13.1 以上（実際に確認した最も古い版）。古いと Console にエラー 1 行が出て車椅子は調整されません / VRChat SDK 3.10.5, Modular Avatar 1.17.1, NDMF 1.13.1 or newer (the oldest versions actually tested); with an older one the Console shows one error and the wheelchair is not fitted / VRChat SDK 3.10.5·Modular Avatar 1.17.1·NDMF 1.13.1 이상(실제로 확인한 가장 낮은 버전). 낮으면 Console에 오류 한 줄이 나오고 휠체어가 맞춰지지 않음
 - 1.2.0 からは上書きインポートで更新 / Update from 1.2.0 by importing over it / 1.2.0에서는 덮어 임포트로 업데이트
 
