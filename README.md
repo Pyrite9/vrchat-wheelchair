@@ -27,6 +27,12 @@
 
 ---
 
+## What's new in 1.2.1 / 1.2.1 の変更 / 1.2.1 변경
+
+- **メニューの設置場所 / Menu install place / 메뉴 설치 위치** — Submenu Source: Menu Asset の MA Menu Item を選ぶとそのメニューに入ります · EditorOnly の下の項目は候補外 · 選んだ項目が消えたら最後のビルドに警告 · インストール先の欄を 1 行に / An MA Menu Item with Submenu Source: Menu Asset now gets the wheelchair menu · items under EditorOnly are not offered · a pick that is gone shows a warning in Last build · Install to is one row / Submenu Source: Menu Asset인 MA Menu Item을 고르면 그 메뉴에 넣음 · EditorOnly 밑 항목은 후보에서 뺌 · 고른 항목이 없어지면 마지막 빌드에 경고 · 설치 위치 칸 한 줄
+- **必要なもの / Requirements / 필요한 것** — VRChat SDK 3.10.5・Modular Avatar 1.17.1・NDMF 1.13.1 以上（実際に確認した最も古い版）。古いと Console にエラー 1 行が出て車椅子は調整されません / VRChat SDK 3.10.5, Modular Avatar 1.17.1, NDMF 1.13.1 or newer (the oldest versions actually tested); with an older one the Console shows one error and the wheelchair is not fitted / VRChat SDK 3.10.5·Modular Avatar 1.17.1·NDMF 1.13.1 이상(실제로 확인한 가장 낮은 버전). 낮으면 Console에 오류 한 줄이 나오고 휠체어가 맞춰지지 않음
+- 1.2.0 からは上書きインポートで更新 / Update from 1.2.0 by importing over it / 1.2.0에서는 덮어 임포트로 업데이트
+
 ## What's new in 1.2.0 / 1.2.0 の新機能 / 1.2.0 새 기능
 
 - **座り姿勢の選択 / Sitting poses / 앉은 자세 선택** — 標準・足組み・足ぶらぶら（メニュー › 姿勢） · Default, Legs Crossed, Swing Legs (menu › Pose) · 기본·다리 꼬기·다리 흔들기(메뉴 › 자세)
@@ -196,8 +202,8 @@ Pose and Gimmick submenus in 日本語 / English / 한국어. Features you turn 
 
 ## Requirements. / 動作環境 / 필요한 것
 
-PC only · Unity 2022.3 · VRChat SDK Avatars 3.10.4 or newer · Modular Avatar (NDMF 1.7.0 or newer) · lilToon · humanoid avatar  
-Tested: Unity 2022.3.22f1 / VRChat SDK 3.10.5 / Modular Avatar 1.18.7 / NDMF 1.14.8 / lilToon 2.3.4  
+PC only · Unity 2022.3 · VRChat SDK Avatars 3.10.5 or newer · Modular Avatar 1.17.1 or newer (NDMF 1.13.1 or newer) · lilToon 2.3.4 or newer · humanoid avatar  
+Tested: Unity 2022.3.22f1 / VRChat SDK 3.10.5 / Modular Avatar 1.17.1, 1.18.7 / NDMF 1.13.1, 1.14.8 / lilToon 2.3.4, 2.4.1  
 The inspector checks GitHub (`api.github.com`) for the latest version once a day; nothing is sent. · インスペクターは 1 日 1 回 GitHub で最新版を確認します（送信する情報はありません）· 인스펙터는 하루 한 번 GitHub에서 최신 버전을 확인합니다(보내는 정보 없음)
 
 ## License. / 利用規約 / 라이선스

@@ -6,7 +6,7 @@
 //     features : 인스펙터 '기능'에서 끈 기능의 메뉴 칸을 지우고 그 기능만 쓰는 동기화 파라미터를 로컬로, 메뉴로 바꾸던 저장 파라미터는
 //               기본값 0·저장 안 함으로, 뒷좌석을 끄면 발판 레이어를 빼고 발판 본을 접음(2026-11-28 — 기능 표는 WcFeatures)
 //     labels  : 메뉴 라벨을 WheelchairRoot.menuLanguage로(WcMenuLabels)
-//     menu    : 메뉴 설치 위치(인스펙터 MENU — WheelchairRoot.installTo·installToItem)로 MA Menu Installer를 옮김(Kit KitMenuBuild.Place)
+//     menu    : 메뉴 설치 위치(인스펙터 MENU — WheelchairRoot.installTo·installToItem)로 MA Menu Installer를 옮김(Kit KitMenuBuild.Resolve + Place)
 //     fitA    : 배율·위치·WC_HipRef·Seat·풀 트래킹 센서(WheelchairFit.FitBase)
 //     paths   : 상대 경로 Merge Animator의 기준(relativePathRoot)을 휠체어 루트로
 //   Transforming, MA 후·AAO 전
@@ -228,7 +228,8 @@ namespace Pyrite9.Wheelchair
         // 메뉴 설치 위치(Kit MenuInstall): 프리팹 'Menu'의 MA Menu Installer를 인스펙터가 고른 곳으로 — MA Menu Item(installToItem)이면 그 밑에
         //   MA Menu Install Target을 새로 만들어 이 인스톨러를 가리키게(MA는 Install Target이 가리키는 인스톨러를 루트에 다시 넣지 않는다 — 한 번만 들어감),
         //   메뉴 에셋(installTo)이면 이 인스톨러의 installTargetMenu를 그 메뉴로(빌드 사본에서만), 둘 다 비면 그대로(루트 — 사용자가 인스톨러에 직접 넣은 값도 그대로).
-        //   KitMenuBuild.Place가 하고, 놓은 곳은 menucheck가 MA 뒤에 확인한다.
+        //   KitMenuBuild.Resolve(어디로 — 쓸 수 없으면 WARN + 메뉴 에셋 또는 루트) → Place(놓기) 두 단계(Kit 0.4.0~). Resolve에 IsMissing을 넘겨
+        //   골랐다가 지워진 MA Menu Item(삭제·EditorOnly 밑이라 빌드 때 사라짐)도 WARN으로 알린다(한 줄 Place는 그걸 못 본다). 놓은 곳은 menucheck가 MA 뒤에 확인한다.
         //   MenuTarget = null이면 menu 패스가 끝나지 않은 것(예외 — EXCEPTION 줄이 로그에) → menucheck는 어디를 봐야 할지 몰라 건너뛴다(9-79)
         static void PlaceMenu(Pass p)
         {
@@ -237,7 +238,9 @@ namespace Pyrite9.Wheelchair
             if (p.Mark == null || installers.Length == 0) { p.St.MenuTarget = ""; p.Log.AppendLine("menu: MA Menu Installer 없음 — 그대로"); return; }
             if (installers.Length > 1) p.Log.AppendLine($"menu: 인스톨러 {installers.Length}개 — 첫 번째('{installers[0].name}')만 옮김");
             var inst = installers[0];
-            var placed = Kit.KitMenuBuild.Place(p.Root, p.Holder, inst.transform, inst, p.Mark.installTo, p.Mark.installToItem, "Wheelchair", null, p.Log) ?? "";
+            var dest = Kit.KitMenuBuild.Resolve(p.Root, p.Holder, p.Mark.installTo, p.Mark.installToItem,
+                Kit.KitMenuBuild.IsMissing(p.Mark, "installToItem"));
+            var placed = Kit.KitMenuBuild.Place(dest, inst.transform, inst, "Wheelchair", null, p.Log) ?? "";
             p.St.MenuTarget = placed;   // 예외면 여기까지 안 와서 null로 남는다
             p.Log.AppendLine("menu: install to " + (placed.Length == 0 ? "the root" : placed));
         }

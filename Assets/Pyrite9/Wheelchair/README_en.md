@@ -1,6 +1,6 @@
 # Pyrite9 Wheelchair
 
-Version 1.2.0 (2026-11-28)
+Version 1.2.1 (2026-12-06)
 
 A wheelchair gimmick for VRChat avatars. Drop the prefab under any humanoid avatar — it fits itself to the avatar when you build.
 
@@ -8,13 +8,18 @@ A wheelchair gimmick for VRChat avatars. Drop the prefab under any humanoid avat
 
 ## Requirements
 
-- Unity 2022.3 (VRChat), **PC only**
-- VRChat SDK – Avatars **3.10.4 or newer**
-- Modular Avatar
-- NDMF (Non-Destructive Modular Framework) **1.7.0 or newer** (installed with Modular Avatar)
-- lilToon
+| Package | Minimum | Tested |
+|---|---|---|
+| Unity | 2022.3 | 2022.3.22f1 |
+| VRChat SDK – Avatars | 3.10.5 | 3.10.5 |
+| Modular Avatar | 1.17.1 | 1.17.1 · 1.18.7 |
+| NDMF (Non-Destructive Modular Framework) | 1.13.1 | 1.13.1 · 1.14.8 |
+| lilToon | 2.3.4 | 2.3.4 · 2.4.1 |
 
-Tested with: Unity 2022.3.22f1, VRChat SDK Avatars 3.10.5, Modular Avatar 1.18.7, NDMF 1.14.8, lilToon 2.3.4.
+The minimum is the oldest version actually tested. Older versions and preview versions (alpha / beta) are not tested.
+
+**PC only.** NDMF is installed together with Modular Avatar.
+
 If any of these is missing or too old, the Console shows one red error, `[Pyrite9 Wheelchair] The wheelchair build tools are turned off …`, and the wheelchair is not fitted to your avatar (the rest of your project keeps working). Add or update the package in VCC / ALCOM.
 
 ## Installation
@@ -102,7 +107,7 @@ Its text follows **Menu language**.
 |---|---|
 | Basics | **Menu language**: English / 日本語 / 한국어 (the Expression Menu labels switch over when you build) |
 | Features | The ticks for "Can be turned off" above. The head shows how many are on and the synced bit count. Takes effect from the next Play or upload |
-| Menu | Where the 'Wheelchair' submenu goes — a menu inside this avatar's Expression Menu (**Install to**) or an MA Menu Item submenu (**or MA Menu Item**, Submenu Source: Children). Both empty: the top of the Expression Menu. Shows the avatar's menu tree with slot counts (n/8) and warns before the build if a menu is full |
+| Menu | Where the 'Wheelchair' submenu goes — one **Install to** row: a menu inside this avatar's Expression Menu, or an MA Menu Item submenu you pick in the menu tree below (Submenu Source: Children; an item with Submenu Source: Menu Asset uses its menu). Picking an MA Menu Item shows it in the row; clear it to go back. Empty: the top of the Expression Menu. Shows the avatar's menu tree with slot counts (n/8) and warns before the build if a menu is full |
 | Fine tuning | Meters. **Seat width** (per side, + wider) · **Seat height** (added to the automatic sitting height, + raises the body) · **Footrest height** (+ up) · **Footrest forward** (+ forward) |
 | AFK | **Motion**: Off / **Auto** (default) / One-arm / Both arms (V) — Auto tries the one-arm stretch and switches to both arms if an arm would go through the head. **Vanish**: **Dissolve** (default, gradual) / Instant (disappears at once the moment the eyes close and reappears at once — for avatars whose clothes show their inside while dissolving) |
 | Preview sitting | Builds a copy of the avatar with the current settings and seats it in place (takes a few seconds). Scene view only, never saved to the scene; turning it off puts everything back. Press **Refresh** after changing values |
@@ -152,6 +157,7 @@ Look at the inspector's **Last build** box first — each warning is explained t
 
 ## Changelog
 
+- **1.2.1** (2026-12-06): Better handling of MA Menu Item submenus as the menu install place — an item with Submenu Source: Menu Asset now puts the wheelchair menu in that menu (before, the root), items under an EditorOnly object are no longer offered, and an item that was picked and then deleted (or left out as EditorOnly) now shows a warning in Last build instead of quietly using the root. Install to is now a single row (picking an MA Menu Item in the tree shows it there). Your current setting is kept. Requirements are now a table, with each minimum set to the oldest version actually tested (VRChat SDK 3.10.5, Modular Avatar 1.17.1, NDMF 1.13.1, lilToon 2.3.4). The package check now uses the same minimums (VRChat SDK 3.10.5, Modular Avatar 1.17.1, NDMF 1.13.1): with an older version, the Console shows one error and the wheelchair is not fitted to your avatar.
 - **1.2.0** (2026-11-28): New — sitting poses (Default, Legs Crossed, Swing Legs), Ground Lock, drift sparks & tire marks, Fall Over (drift and you're thrown out of the chair, then get up and sit down again, with facial expressions) and a call bell on the side of the chair. The menu now has Pose and Gimmick submenus. The inspector gained feature ticks (an unticked feature leaves its menu item, models and synced data out of the build), a menu install place (a menu or an MA Menu Item) and the synced bit count. Synced parameters: up to 11 bits (1.1.2 used 3). A missing or outdated required package no longer stops the whole project from compiling — you get one Console error instead (VRChat SDK 3.10.4 or newer is now required). Fixed VR height follow, hip follow and the full-body sensors turning off together with Auto Fit. Fixed Parameter Drivers and sounds in the avatar's Gesture layers running twice while seated. With two wheelchairs in one avatar, only one is used now (before, both were merged). If part of the build fails, the rest is still fitted and the failure shows in Last build. Fixed a half-made AFK motion leaving you standing for the whole AFK when making it failed. The AFK motion is now made for avatars without finger, neck or chest bones too.
 - **1.1.2** (2026-11-02): Added a known limitation to Notes: with VRChat's full-body tracking walking-animation setting on, the body slowly rises while moving with the joystick in normal mode — turn that setting off while using the wheelchair. Fixed outfit toggles whose "on" side is an empty clip (common on Write Defaults ON avatars) not turning back on once turned off. Fixed white fragments staying visible after the AFK fade on avatars that use Light Limit Changer. Fixed skin showing through clothes during AFK on outfits that hide the body with an alpha mask (others saw it too), and the dissolve now keeps that mask. Fixed the body showing through the clothes in the middle of the AFK fade out and back in (since 1.1.0). Fixed the seated pose disappearing after using an emote while seated. Fixed the hips and feet staying stuck after turning the wheelchair off during AFK or right after coming back.
 - **1.1.1** (2026-10-22): Fixed the avatar's facial expressions getting stuck (not going back to neutral) just by adding the wheelchair — the AFK motion layers now do nothing until you go AFK. If you turned AFK Motion off to work around it, you can turn it back on. Also fixed clothing colors changing during the AFK fade on avatars that use Light Limit Changer.

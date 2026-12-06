@@ -2,7 +2,7 @@
 //   (Editor/Kit/ — Kit 프로젝트에서 stamp.py가 찍은 사본: 머리·버전 상자·소개 틀·LAST BUILD 틀·CHANGELOG·공용 컨트롤·300 ms 폴링·USS).
 //   소개 + 앉은 모습 미리보기(WcSitPreview) · 01 기본(메뉴 언어) · 02 기능(늘 들어가는 것 + 기능 카드 10개 — 체크 + 이름 · 설명 · 메뉴 자리,
 //   끄면 빌드 때 빠짐(플러그인 features·leaveout 패스), 바닥 고정 카드에 조건 상자, 2026-11-28) · 03 메뉴(설치 위치 — Kit MenuInstall, 빌드 때
-//   플러그인이 KitMenuBuild.Place로 적용) · 04 미세 조정(Kit 게이지, ±0.10 m, 끌기·두 번 누르면 0) · 05 AFK(모션 자동/한쪽/V — 끔은 02 기능 ·
+//   플러그인이 KitMenuBuild.Resolve + Place로 적용, 칸은 한 줄) · 04 미세 조정(Kit 게이지, ±0.10 m, 끌기·두 번 누르면 0) · 05 AFK(모션 자동/한쪽/V — 끔은 02 기능 ·
 //   사라지기 디졸브/즉시) · 06 마지막 빌드(WcBuildRecord = KitBuildRecord<Entry>, 뺀 기능 칸, 동기화 비트 칸(9-118), 경고는 WcWarnText가 사용자 문장으로) · 07 변경 기록(README 3종).
 //   접힘 상태는 EditorPrefs(Pyrite9WC. — Kit 이전과 같은 키). 문구는 메뉴 언어를 따라간다. 칸 툴팁 앞머리에 README가 쓰는 영어 이름.
 //   다시 그리기: 메뉴 언어·빌드 기록·AFK 굽기 기록이 바뀌면 전체(Key), 버튼 묶음·게이지·기능 카드·AFK 설명·미리보기 막대는 제자리(live).
@@ -36,9 +36,9 @@ namespace Pyrite9.Wheelchair
         {
             yield return BasicSection();
             yield return FeatureSection();   // 02 기능 — 체크 칸(끄면 빌드 때 빠짐)
-            // 03 메뉴: 설치 위치(메뉴 에셋 또는 MA Menu Item) + 아바타 메뉴 트리 + 빌드 전 경고 — Kit MenuInstall
+            // 03 메뉴: 설치 위치(메뉴 에셋 또는 MA Menu Item — 한 줄, 고른 쪽 칸으로 바뀜, 2026-12-02 다섯 기믹 통일) + 아바타 메뉴 트리 + 빌드 전 경고 — Kit MenuInstall
             yield return MenuInstallSection("installTo", "installToItem",
-                new[] { "the 'Wheelchair' submenu", "「車椅子」サブメニュー", "'휠체어' 하위 메뉴" });
+                new[] { "the 'Wheelchair' submenu", "「車椅子」サブメニュー", "'휠체어' 하위 메뉴" }, oneRow: true);
             yield return OffsetSection();
             yield return AfkSection();
         }

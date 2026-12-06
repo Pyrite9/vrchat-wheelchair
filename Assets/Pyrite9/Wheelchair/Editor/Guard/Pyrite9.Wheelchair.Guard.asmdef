@@ -14,17 +14,17 @@
     "versionDefines": [
         {
             "name": "nadena.dev.ndmf",
-            "expression": "1.7.0",
+            "expression": "1.13.1",
             "define": "PYRITE9_WC_NDMF"
         },
         {
             "name": "nadena.dev.modular-avatar",
-            "expression": "1.0.0",
+            "expression": "1.17.1",
             "define": "PYRITE9_WC_MA"
         },
         {
             "name": "com.vrchat.avatars",
-            "expression": "3.10.4",
+            "expression": "3.10.5",
             "define": "PYRITE9_WC_SDK"
         }
     ],
